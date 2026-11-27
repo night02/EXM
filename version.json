@@ -1,0 +1,5 @@
+{
+  "version": "0.5.0",
+  "setup": "dist/Nexus Optimizer Setup 0.5.0.exe",
+  "notes": "Versão 0.5.0: presets com histórico e undo, rollback em lote, verificação de backup, SMART/bateria, watchdog persistente, overlay e modo portátil."
+}

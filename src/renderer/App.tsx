@@ -1,0 +1,151 @@
+import { useCallback, useEffect, useState } from 'react'
+import {
+  LayoutDashboard, SlidersHorizontal, Trash2, Gamepad2, Cpu,
+  Archive, Settings as SettingsIcon, ShieldCheck, ShieldAlert,
+  Minus, Square, X, RefreshCw, CheckCircle2, AlertCircle, Info, Sparkles
+} from 'lucide-react'
+import type { AppSettings, LogEntry } from '../../shared/types'
+import Dashboard from './panels/Dashboard'
+import Tweaks from './panels/Tweaks'
+import Presets from './panels/Presets'
+import Debloat from './panels/Debloat'
+import GameMode from './panels/GameMode'
+import Hardware from './panels/Hardware'
+import Backups from './panels/Backups'
+import SettingsPanel from './panels/SettingsPanel'
+
+export type Tab = 'dashboard' | 'tweaks' | 'presets' | 'debloat' | 'game' | 'hardware' | 'backups' | 'settings'
+export type Notify = (message: string, kind?: 'info' | 'success' | 'error') => void
+
+const NAV: Array<{ id: Tab; label: string; icon: typeof LayoutDashboard }> = [
+  { id: 'dashboard', label: 'Visão geral', icon: LayoutDashboard },
+  { id: 'tweaks', label: 'Tweaks', icon: SlidersHorizontal },
+  { id: 'presets', label: 'Presets', icon: Sparkles },
+  { id: 'debloat', label: 'Limpeza', icon: Trash2 },
+  { id: 'game', label: 'Game Mode', icon: Gamepad2 },
+  { id: 'hardware', label: 'Hardware', icon: Cpu },
+  { id: 'backups', label: 'Backups', icon: Archive },
+  { id: 'settings', label: 'Configurações', icon: SettingsIcon }
+]
+
+export default function App() {
+  const [tab, setTab] = useState<Tab>('dashboard')
+  const [settings, setSettings] = useState<AppSettings>({
+    theme: 'dark', runAtStartup: false, confirmBeforeApply: true,
+    minimizeToTray: false, gameAutoDetect: true,
+    persistentWatchdog: false, gameOverlay: false, tempAlertC: 85
+  })
+  const [isAdmin, setIsAdmin] = useState(false)
+  const [logs, setLogs] = useState<LogEntry[]>([])
+  const [toast, setToast] = useState<{ message: string; kind: string } | null>(null)
+
+  const notify = useCallback<Notify>((message, kind = 'info') => {
+    setToast({ message, kind })
+    window.setTimeout(() => setToast(null), 4200)
+  }, [])
+
+  const updateSettings = useCallback(async (patch: Partial<AppSettings>) => {
+    try {
+      setSettings(await window.api.settings.set(patch))
+    } catch (error) {
+      notify(`Falha ao salvar configuração: ${String(error)}`, 'error')
+    }
+  }, [notify])
+
+  useEffect(() => {
+    void window.api.settings.get().then(setSettings)
+    void window.api.system.isAdmin().then(setIsAdmin)
+    void window.api.system.readLog().then(setLogs)
+    const offLog = window.api.onLog((entry) => setLogs((prev) => [...prev.slice(-299), entry]))
+    const offSettings = window.api.onSettings((next) => setSettings(next))
+    return () => { offLog(); offSettings() }
+  }, [])
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = settings.theme
+  }, [settings.theme])
+
+  const titles: Record<Tab, string> = {
+    dashboard: 'Visão geral',
+    tweaks: 'Tweaks de sistema',
+    presets: 'Presets e histórico',
+    debloat: 'Limpeza e debloat',
+    game: 'Game Mode',
+    hardware: 'Hardware e sensores',
+    backups: 'Backup e restauração',
+    settings: 'Configurações'
+  }
+
+  return (
+    <div className="app">
+      <header className="titlebar">
+        <div className="brand">
+          <span className="brand-mark"><Cpu size={18} strokeWidth={2.4} /></span>
+          <span className="brand-name">NEXUS <b>OPTIMIZER</b></span>
+          <span className="brand-version">v0.5.0</span>
+        </div>
+        <div className="titlebar-drag" />
+        <div className="window-controls">
+          <button title="Minimizar" onClick={() => void window.api.window.minimize()}><Minus size={15} /></button>
+          <button title="Maximizar" onClick={() => void window.api.window.maximize()}><Square size={13} /></button>
+          <button className="close" title="Fechar" onClick={() => void window.api.window.close()}><X size={16} /></button>
+        </div>
+      </header>
+
+      <div className="shell">
+        <aside className="sidebar">
+          <nav>
+            {NAV.map(({ id, label, icon: Icon }) => (
+              <button key={id} className={`nav-item ${tab === id ? 'active' : ''}`} onClick={() => setTab(id)}>
+                <Icon size={18} />
+                <span>{label}</span>
+              </button>
+            ))}
+          </nav>
+          <div className="sidebar-footer">
+            <div className={`admin-badge ${isAdmin ? 'ok' : 'warn'}`}>
+              {isAdmin ? <ShieldCheck size={16} /> : <ShieldAlert size={16} />}
+              <span>{isAdmin ? 'Executando como administrador' : 'Sem privilégios elevados'}</span>
+            </div>
+            <p>Local-only • sem telemetria</p>
+          </div>
+        </aside>
+
+        <main className="content">
+          <div className="page-heading">
+            <div>
+              <h1>{titles[tab]}</h1>
+              <p>Otimize seu PC com controle total e sem enviar dados para lugar algum.</p>
+            </div>
+          </div>
+
+          {tab === 'dashboard' && <Dashboard onNavigate={setTab} notify={notify} />}
+          {tab === 'tweaks' && <Tweaks notify={notify} confirmBeforeApply={settings.confirmBeforeApply} />}
+          {tab === 'presets' && <Presets notify={notify} confirmBeforeApply={settings.confirmBeforeApply} />}
+          {tab === 'debloat' && <Debloat notify={notify} />}
+          {tab === 'game' && (
+            <GameMode
+              notify={notify}
+              autoDetect={settings.gameAutoDetect}
+              onToggleAutoDetect={(enabled) => void updateSettings({ gameAutoDetect: enabled })}
+            />
+          )}
+          {tab === 'hardware' && <Hardware notify={notify} />}
+          {tab === 'backups' && <Backups notify={notify} />}
+          {tab === 'settings' && (
+            <SettingsPanel settings={settings} logs={logs} updateSettings={updateSettings} notify={notify} />
+          )}
+        </main>
+      </div>
+
+      {toast && (
+        <div className={`toast ${toast.kind}`}>
+          {toast.kind === 'success' ? <CheckCircle2 size={17} /> :
+            toast.kind === 'error' ? <AlertCircle size={17} /> : <Info size={17} />}
+          <span>{toast.message}</span>
+        </div>
+      )}
+      <div className="refresh-hint"><RefreshCw size={12} /> 100% local</div>
+    </div>
+  )
+}
