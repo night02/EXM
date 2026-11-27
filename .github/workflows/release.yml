@@ -1,0 +1,29 @@
+name: Publicar release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Criar release com o instalador
+    runs-on: ubuntu-latest
+    steps:
+      - name: Baixar repositorio
+        uses: actions/checkout@v4
+
+      - name: Publicar release com o instalador
+        uses: softprops/action-gh-release@v2
+        with:
+          name: Nexus Optimizer ${{ github.ref_name }}
+          body: |
+            Instalador Windows (NSIS) anexado a esta release.
+            Tambem disponivel em `dist/` no repositorio.
+          files: |
+            dist/*.exe
+          fail_on_unmatched_files: true
+          generate_release_notes: true

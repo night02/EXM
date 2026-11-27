@@ -48,6 +48,20 @@ Saídas em `dist\`:
 
 **Assinatura digital:** se você tiver um certificado, defina `CSC_LINK` e `CSC_KEY_PASSWORD` antes de `npm run dist` para assinar os executáveis; sem isso eles permanecem sem assinatura.
 
+## Publicar uma versão
+
+1. Atualize `version` no `package.json`, os textos de versão e o `version.json`.
+2. Rode `npm run build` e `npm run dist`.
+3. Faça commit e envie para `main`.
+4. Crie e envie a tag correspondente:
+
+```powershell
+git tag v0.5.3
+git push origin v0.5.3
+```
+
+O workflow `.github\workflows\release.yml` cria automaticamente a Release no GitHub e anexa `dist\Nexus Optimizer Setup <versão>.exe`. É essa Release que o app consulta primeiro para avisar/atualizar; o `version.json` continua como fallback.
+
 ## Atualizações
 
 Ao iniciar e a cada 10 minutos, o app consulta `https://api.github.com/repos/night02/EXM/releases/latest`. Se não houver Release publicada, ele usa o `version.json` versionado no repositório, que aponta para o instalador em `dist\`.
