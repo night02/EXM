@@ -17,15 +17,33 @@ import SettingsPanel from './panels/SettingsPanel'
 export type Tab = 'dashboard' | 'tweaks' | 'presets' | 'debloat' | 'game' | 'hardware' | 'backups' | 'settings'
 export type Notify = (message: string, kind?: 'info' | 'success' | 'error') => void
 
-const NAV: Array<{ id: Tab; label: string; icon: typeof LayoutDashboard }> = [
-  { id: 'dashboard', label: 'Visão geral', icon: LayoutDashboard },
-  { id: 'tweaks', label: 'Tweaks', icon: SlidersHorizontal },
-  { id: 'presets', label: 'Presets', icon: Sparkles },
-  { id: 'debloat', label: 'Limpeza', icon: Trash2 },
-  { id: 'game', label: 'Game Mode', icon: Gamepad2 },
-  { id: 'hardware', label: 'Hardware', icon: Cpu },
-  { id: 'backups', label: 'Backups', icon: Archive },
-  { id: 'settings', label: 'Configurações', icon: SettingsIcon }
+const NAV_GROUPS: Array<{
+  label: string
+  items: Array<{ id: Tab; label: string; icon: typeof LayoutDashboard }>
+}> = [
+  {
+    label: 'Painel de controle',
+    items: [
+      { id: 'dashboard', label: 'Visão geral', icon: LayoutDashboard },
+      { id: 'tweaks', label: 'Tweaks', icon: SlidersHorizontal },
+      { id: 'presets', label: 'Presets', icon: Sparkles },
+      { id: 'debloat', label: 'Limpeza', icon: Trash2 }
+    ]
+  },
+  {
+    label: 'Desempenho',
+    items: [
+      { id: 'game', label: 'Game Mode', icon: Gamepad2 },
+      { id: 'hardware', label: 'Hardware', icon: Cpu }
+    ]
+  },
+  {
+    label: 'Manutenção',
+    items: [
+      { id: 'backups', label: 'Backups', icon: Archive },
+      { id: 'settings', label: 'Configurações', icon: SettingsIcon }
+    ]
+  }
 ]
 
 export default function App() {
@@ -82,7 +100,7 @@ export default function App() {
         <div className="brand">
           <span className="brand-mark"><Cpu size={18} strokeWidth={2.4} /></span>
           <span className="brand-name">NEXUS <b>OPTIMIZER</b></span>
-          <span className="brand-version">v0.5.1</span>
+          <span className="brand-version">v0.5.2</span>
         </div>
         <div className="titlebar-drag" />
         <div className="window-controls">
@@ -95,11 +113,16 @@ export default function App() {
       <div className="shell">
         <aside className="sidebar">
           <nav>
-            {NAV.map(({ id, label, icon: Icon }) => (
-              <button key={id} className={`nav-item ${tab === id ? 'active' : ''}`} onClick={() => setTab(id)}>
-                <Icon size={18} />
-                <span>{label}</span>
-              </button>
+            {NAV_GROUPS.map((group) => (
+              <div key={group.label}>
+                <span className="nav-section-label">{group.label}</span>
+                {group.items.map(({ id, label, icon: Icon }) => (
+                  <button key={id} className={`nav-item ${tab === id ? 'active' : ''}`} onClick={() => setTab(id)}>
+                    <Icon size={18} />
+                    <span>{label}</span>
+                  </button>
+                ))}
+              </div>
             ))}
           </nav>
           <div className="sidebar-footer">
@@ -107,15 +130,20 @@ export default function App() {
               {isAdmin ? <ShieldCheck size={16} /> : <ShieldAlert size={16} />}
               <span>{isAdmin ? 'Executando como administrador' : 'Sem privilégios elevados'}</span>
             </div>
-            <p>Local-only • sem telemetria</p>
+            <p>Sem login • sem telemetria</p>
           </div>
         </aside>
 
         <main className="content">
           <div className="page-heading">
             <div>
+              <span className="eyebrow">Nexus Optimizer</span>
               <h1>{titles[tab]}</h1>
-              <p>Otimize seu PC com controle total e sem enviar dados para lugar algum.</p>
+              <p>Ajustes locais, backups e monitoramento em um só lugar. A única conexão externa é a verificação de versão.</p>
+            </div>
+            <div className="heading-status">
+              <span className="status-chip ok"><CheckCircle2 size={13} /> Sem telemetria</span>
+              <span className="status-chip"><Cpu size={13} /> 105 tweaks</span>
             </div>
           </div>
 
@@ -145,7 +173,7 @@ export default function App() {
           <span>{toast.message}</span>
         </div>
       )}
-      <div className="refresh-hint"><RefreshCw size={12} /> 100% local</div>
+      <div className="refresh-hint"><RefreshCw size={12} /> Atualização automática ativa</div>
     </div>
   )
 }

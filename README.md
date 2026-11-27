@@ -6,7 +6,7 @@ Funciona **localmente**: sem login, sem analytics, sem telemetria e sem hardware
 
 ## Status
 
-`v0.5.1` — **105 tweaks**, presets e histórico com undo, rollback automático, verificação de backup, monitoramento SMART/bateria, watchdog persistente opt-in, overlay de jogo, debloat para todos os usuários, modo portátil e **atualização automática**.
+`v0.5.2` — **105 tweaks**, presets e histórico com undo, rollback automático, verificação de backup, monitoramento SMART/bateria, watchdog persistente opt-in, overlay de jogo, debloat para todos os usuários, modo portátil, **atualização automática** e interface reformulada.
 
 | Módulo | O que faz |
 | --- | --- |
@@ -41,8 +41,8 @@ npm run dist
 ```
 
 Saídas em `dist\`:
-- `Nexus Optimizer 0.5.1.exe` — portátil, sem instalação.
-- `Nexus Optimizer Setup 0.5.1.exe` — instalador NSIS com atalhos e escolha de diretório.
+- `Nexus Optimizer 0.5.2.exe` — portátil, sem instalação.
+- `Nexus Optimizer Setup 0.5.2.exe` — instalador NSIS com atalhos e escolha de diretório.
 
 **Modo portátil real:** crie um arquivo vazio `portable-mode.json` na mesma pasta do executável. Configurações, backups e logs passam a ficar em `Nexus Optimizer Data\` ao lado do `.exe`, sem tocar em `%APPDATA%`.
 
