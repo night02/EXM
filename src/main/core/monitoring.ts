@@ -250,7 +250,6 @@ export async function getBatteryHealth(): Promise<BatteryHealth> {
 const defaultSettings: AppSettings = {
   theme: 'dark',
   runAtStartup: false,
-  confirmBeforeApply: true,
   minimizeToTray: false,
   gameAutoDetect: true,
   persistentWatchdog: false,
@@ -342,7 +341,6 @@ export function formatDiagnostics(report: DiagnosticsReport): string {
   lines.push('Portatil: ' + yesNo(report.portable))
   lines.push('Tema: ' + report.settings.theme)
   lines.push('Iniciar com o Windows: ' + yesNo(report.settings.runAtStartup))
-  lines.push('Confirmar antes de aplicar: ' + yesNo(report.settings.confirmBeforeApply))
   lines.push('Minimizar para bandeja: ' + yesNo(report.settings.minimizeToTray))
   lines.push('Deteccao automatica de jogos: ' + yesNo(report.settings.gameAutoDetect))
   lines.push('Watchdog persistente: ' + yesNo(report.settings.persistentWatchdog))

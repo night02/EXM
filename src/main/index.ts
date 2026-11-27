@@ -55,7 +55,6 @@ const STATES_KEY = 'tweak-states'
 const DEFAULT_SETTINGS: AppSettings = {
   theme: 'dark',
   runAtStartup: false,
-  confirmBeforeApply: true,
   minimizeToTray: false,
   gameAutoDetect: true,
   persistentWatchdog: false,
@@ -69,7 +68,9 @@ let tray: Tray | null = null
 let quitting = false
 let alertTimer: NodeJS.Timeout | null = null
 let lastAlertAt = 0
-let updateAttempted = false
+let updateBusy = false
+let lastNotifiedVersion = ''
+const UPDATE_CHECK_INTERVAL_MS = 10 * 60 * 1000
 
 function appIcon(): string {
   return join(__dirname, '../../build/icon.ico')
@@ -551,33 +552,58 @@ function rendererUrl(query = ''): string {
   return `${file}${query}`
 }
 
-/** Baixa e instala automaticamente a versão mais nova, sem pedir confirmação. */
-async function autoUpdate(force = false): Promise<void> {
-  if (updateAttempted && !force) return
-  updateAttempted = true
-  const info = await checkForUpdate()
-  if (!info) return
-
-  log('info', 'updates', `Versão ${info.version} encontrada; atualizando automaticamente.`)
-  if (tray) {
-    tray.displayBalloon({
-      title: 'Nexus Optimizer — atualização automática',
-      content: `Versão ${info.version} sendo baixada e instalada.`
-    })
+/** Avisa o usuario de forma visivel que o instalador foi aberto. */
+async function notifyUpdate(message: string, detail: string, kind: 'info' | 'error' = 'info'): Promise<void> {
+  const options: Electron.MessageBoxOptions = {
+    type: kind,
+    title: kind === 'error' ? 'Nexus Optimizer — falha na atualização' : 'Nexus Optimizer — atualização',
+    message,
+    detail,
+    buttons: ['OK'],
+    noLink: true
   }
+  if (mainWindow && !mainWindow.isDestroyed()) await dialog.showMessageBox(mainWindow, options)
+  else await dialog.showMessageBox(options)
+}
 
+/** Baixa e abre o instalador da versão mais nova, sem pedir permissão. */
+async function autoUpdate(manual = false): Promise<void> {
+  if (updateBusy) return
+  updateBusy = true
   try {
-    const installer = await downloadUpdate(info)
-    const failure = await shell.openPath(installer)
-    if (failure) {
-      log('error', 'updates', `Falha ao abrir instalador: ${failure}`)
-      await shell.openExternal(info.releaseUrl)
-      return
+    const info = await checkForUpdate()
+    if (!info) return
+    if (!manual && lastNotifiedVersion === info.version) return
+
+    log('info', 'updates', `Versão ${info.version} encontrada; atualizando automaticamente.`)
+    if (tray) {
+      tray.displayBalloon({
+        title: 'Nexus Optimizer — atualização automática',
+        content: `Versão ${info.version} sendo baixada e instalada.`
+      })
     }
-    log('success', 'updates', `Instalador da versão ${info.version} aberto automaticamente.`)
-  } catch (error) {
-    log('error', 'updates', `Falha na atualização automática: ${String(error)}`)
-    await shell.openExternal(info.releaseUrl)
+
+    try {
+      const installer = await downloadUpdate(info)
+      const failure = await shell.openPath(installer)
+      if (failure) throw new Error(failure)
+      lastNotifiedVersion = info.version
+      log('success', 'updates', `Instalador da versão ${info.version} aberto automaticamente.`)
+      await notifyUpdate(
+        `Nexus Optimizer ${info.version} pronto para instalar`,
+        'O instalador foi aberto automaticamente. Conclua a instalação na janela do Windows que apareceu.'
+      )
+    } catch (error) {
+      log('error', 'updates', `Falha na atualização automática: ${String(error)}`)
+      await notifyUpdate(
+        'Não foi possível abrir o instalador',
+        `${String(error)}\n\nA página de releases do projeto será aberta.`,
+        'error'
+      )
+      await shell.openExternal(info.releaseUrl)
+    }
+  } finally {
+    updateBusy = false
   }
 }
 
@@ -716,6 +742,7 @@ app.whenReady().then(() => {
   startTemperatureAlerts()
   log('info', 'app', `Nexus Optimizer iniciado (admin: ${isAdmin()}, portátil: ${isPortable()})`)
   setTimeout(() => { void autoUpdate() }, 2500)
+  setInterval(() => { void autoUpdate() }, UPDATE_CHECK_INTERVAL_MS)
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()

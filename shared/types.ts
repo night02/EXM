@@ -239,7 +239,6 @@ export interface DiagnosticsReport {
 export interface AppSettings {
   theme: 'dark' | 'light'
   runAtStartup: boolean
-  confirmBeforeApply: boolean
   minimizeToTray: boolean
   /** Liga o monitor que aplica/reverte perfis automaticamente com o jogo. */
   gameAutoDetect: boolean

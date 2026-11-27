@@ -73,6 +73,7 @@ function httpsRequest(url: string, options: HttpOptions = {}): Promise<IncomingM
         reject(new Error(`HTTP ${status}`))
         return
       }
+      response.setTimeout(timeoutMs, () => response.destroy(new Error('Tempo limite ao ler a resposta.')))
       resolve(response)
     })
     request.on('timeout', () => request.destroy(new Error('Tempo limite na consulta.')))

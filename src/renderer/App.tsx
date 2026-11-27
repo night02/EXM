@@ -49,7 +49,7 @@ const NAV_GROUPS: Array<{
 export default function App() {
   const [tab, setTab] = useState<Tab>('dashboard')
   const [settings, setSettings] = useState<AppSettings>({
-    theme: 'dark', runAtStartup: false, confirmBeforeApply: true,
+    theme: 'dark', runAtStartup: false,
     minimizeToTray: false, gameAutoDetect: true,
     persistentWatchdog: false, gameOverlay: false, tempAlertC: 85
   })
@@ -100,7 +100,7 @@ export default function App() {
         <div className="brand">
           <span className="brand-mark"><Cpu size={18} strokeWidth={2.4} /></span>
           <span className="brand-name">NEXUS <b>OPTIMIZER</b></span>
-          <span className="brand-version">v0.5.2</span>
+          <span className="brand-version">v0.5.3</span>
         </div>
         <div className="titlebar-drag" />
         <div className="window-controls">
@@ -148,8 +148,8 @@ export default function App() {
           </div>
 
           {tab === 'dashboard' && <Dashboard onNavigate={setTab} notify={notify} />}
-          {tab === 'tweaks' && <Tweaks notify={notify} confirmBeforeApply={settings.confirmBeforeApply} />}
-          {tab === 'presets' && <Presets notify={notify} confirmBeforeApply={settings.confirmBeforeApply} />}
+          {tab === 'tweaks' && <Tweaks notify={notify} />}
+          {tab === 'presets' && <Presets notify={notify} />}
           {tab === 'debloat' && <Debloat notify={notify} />}
           {tab === 'game' && (
             <GameMode

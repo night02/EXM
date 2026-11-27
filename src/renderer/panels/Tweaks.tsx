@@ -11,7 +11,6 @@ import type { Notify } from '../App'
 
 interface Props {
   notify: Notify
-  confirmBeforeApply: boolean
 }
 
 const CATEGORIES: Array<Category | 'all'> = [
@@ -19,7 +18,7 @@ const CATEGORIES: Array<Category | 'all'> = [
   'privacy', 'services', 'gaming', 'security', 'updates'
 ]
 
-export default function Tweaks({ notify, confirmBeforeApply }: Props) {
+export default function Tweaks({ notify }: Props) {
   const [definitions, setDefinitions] = useState<TweakDefinition[]>([])
   const [states, setStates] = useState<TweakState>({})
   const [category, setCategory] = useState<Category | 'all'>('all')
@@ -69,24 +68,13 @@ export default function Tweaks({ notify, confirmBeforeApply }: Props) {
       notify('Selecione pelo menos um tweak.', 'error')
       return
     }
-    const affected = definitions.filter((t) => ids.includes(t.id))
     if (!dryRun) {
       const detected = await window.api.tweaks.detectConflicts(ids)
       setConflicts(detected)
-      if (detected.length && !window.confirm(
-        `Atenção: ${detected.length} conflito(s) detectado(s):\n\n` +
-        detected.map((c) => {
-          const a = definitions.find((t) => t.id === c.a)?.name || c.a
-          const b = definitions.find((t) => t.id === c.b)?.name || c.b
-          return `• ${a} ↔ ${b}: ${c.reason}`
-        }).join('\n') +
-        '\n\nDeseja continuar mesmo assim?'
-      )) return
+      if (detected.length) {
+        notify(`${detected.length} conflito(s) detectado(s). A aplicação continuará; veja os detalhes abaixo.`, 'error')
+      }
     }
-    if (!dryRun && confirmBeforeApply && !window.confirm(
-      `${revert ? 'Reverter' : 'Aplicar'} ${ids.length} tweak(s)?\n\n` +
-      affected.map((t) => `• ${t.name}${t.admin ? ' (requer admin)' : ''}`).join('\n')
-    )) return
 
     setBusy(true)
     try {

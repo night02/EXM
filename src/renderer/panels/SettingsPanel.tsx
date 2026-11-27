@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import {
-  Settings as SettingsIcon, Moon, Sun, LogIn, MousePointerClick,
+  Settings as SettingsIcon, Moon, Sun, LogIn,
   FolderOpen, TerminalSquare, Trash2, RefreshCw, Gamepad2,
   MonitorPlay, ThermometerSun, FileDown, Package
 } from 'lucide-react'
@@ -41,13 +41,6 @@ export default function SettingsPanel({ settings, updateSettings, logs, notify }
       description: 'Adiciona o aplicativo aos itens de inicialização do usuário atual.',
       checked: settings.runAtStartup,
       change: (v: boolean) => void updateSettings({ runAtStartup: v })
-    },
-    {
-      icon: MousePointerClick,
-      label: 'Confirmar antes de aplicar',
-      description: 'Mostra uma confirmação com a lista de tweaks selecionados.',
-      checked: settings.confirmBeforeApply,
-      change: (v: boolean) => void updateSettings({ confirmBeforeApply: v })
     },
     {
       icon: FolderOpen,
@@ -182,7 +175,7 @@ export default function SettingsPanel({ settings, updateSettings, logs, notify }
 
       <section className="panel about-card">
         <div>
-          <h2>Nexus Optimizer v0.5.2</h2>
+          <h2>Nexus Optimizer v0.5.3</h2>
           <p>Reimplementação local de utilitários de otimização para Windows. Sem login, sem backend, sem telemetria e sem assinatura. A única conexão é a consulta de versão no GitHub.</p>
         </div>
         <span className="badge on">Sem telemetria</span>

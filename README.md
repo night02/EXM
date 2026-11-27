@@ -6,7 +6,7 @@ Funciona **localmente**: sem login, sem analytics, sem telemetria e sem hardware
 
 ## Status
 
-`v0.5.2` — **105 tweaks**, presets e histórico com undo, rollback automático, verificação de backup, monitoramento SMART/bateria, watchdog persistente opt-in, overlay de jogo, debloat para todos os usuários, modo portátil, **atualização automática** e interface reformulada.
+`v0.5.3` — **105 tweaks**, presets e histórico com undo, rollback automático, verificação de backup, monitoramento SMART/bateria, watchdog persistente opt-in, overlay de jogo, debloat para todos os usuários, modo portátil, **atualização automática visível** e interface reformulada.
 
 | Módulo | O que faz |
 | --- | --- |
@@ -17,7 +17,7 @@ Funciona **localmente**: sem login, sem analytics, sem telemetria e sem hardware
 | Game Mode | Perfis por executável **ou título da janela**, watchdog aplica/reverte automaticamente, **modo persistente opt-in**, overlay de FPS/temperatura e export/import de perfis |
 | Hardware | Inventário, sensores via WMI/Libre/OpenHardwareMonitor/`nvidia-smi`, **gráficos em tempo real**, **saúde SMART dos discos**, **bateria** e alerta de temperatura na bandeja |
 | Backup / restore | Snapshot de HKCU/HKLM, serviços, energia, hibernação, USB e TCP; backup automático antes de tweaks sensíveis e **verificação de integridade** |
-| Configurações | Tema, inicialização, confirmação, bandeja, watchdog persistente, overlay, limite de temperatura, logs com filtro e **exportação de diagnóstico** |
+| Configurações | Tema, inicialização, bandeja, watchdog persistente, overlay, limite de temperatura, logs com filtro e **exportação de diagnóstico** |
 | Bandeja | Ícone próprio, menu de contexto, alertas térmicos, atalhos do watchdog e "Atualizar agora" |
 | Atualizações | Consulta GitHub Releases (ou `version.json`) ao iniciar e **baixa/instala automaticamente** quando há versão mais nova |
 
@@ -41,8 +41,8 @@ npm run dist
 ```
 
 Saídas em `dist\`:
-- `Nexus Optimizer 0.5.2.exe` — portátil, sem instalação.
-- `Nexus Optimizer Setup 0.5.2.exe` — instalador NSIS com atalhos e escolha de diretório.
+- `Nexus Optimizer 0.5.3.exe` — portátil, sem instalação.
+- `Nexus Optimizer Setup 0.5.3.exe` — instalador NSIS com atalhos e escolha de diretório.
 
 **Modo portátil real:** crie um arquivo vazio `portable-mode.json` na mesma pasta do executável. Configurações, backups e logs passam a ficar em `Nexus Optimizer Data\` ao lado do `.exe`, sem tocar em `%APPDATA%`.
 
@@ -50,9 +50,9 @@ Saídas em `dist\`:
 
 ## Atualizações
 
-Ao iniciar, o app faz uma única consulta a `https://api.github.com/repos/night02/EXM/releases/latest`. Se não houver Release publicada, ele usa o `version.json` versionado no repositório, que aponta para o instalador em `dist\`.
+Ao iniciar e a cada 10 minutos, o app consulta `https://api.github.com/repos/night02/EXM/releases/latest`. Se não houver Release publicada, ele usa o `version.json` versionado no repositório, que aponta para o instalador em `dist\`.
 
-Se a versão remota for maior que a instalada, o app **baixa o instalador para `%TEMP%` e o abre automaticamente**, sem pedir confirmação. Um aviso aparece na bandeja e o resultado é registrado em `nexus.log`. Também há o atalho **Atualizar agora** no menu da bandeja. Se o download falhar, a página de releases é aberta como fallback.
+Se a versão remota for maior que a instalada, o app **baixa o instalador para `%TEMP%` e o abre automaticamente**, sem pedir confirmação. Um balão aparece na bandeja, uma janela informa que o instalador foi aberto e tudo é registrado em `nexus.log`. A checagem periódica permite detectar uma versão nova mesmo com o app já aberto; cada versão só é anunciada uma vez por sessão. Também há o atalho **Atualizar agora** no menu da bandeja para repetir manualmente. Se o download falhar, uma janela de erro é exibida e a página de releases é aberta como fallback.
 
 Durante o desenvolvimento, `npm run dev` abre a janela com hot reload. `npm run preview` abre a versão compilada em `out\`.
 
@@ -62,7 +62,7 @@ Durante o desenvolvimento, `npm run dev` abre a janela com hot reload. `npm run 
 - Tweaks de `HKLM`, serviços, `powercfg` e `netsh` pedem **UAC** via `sudo-prompt` quando o app não está elevado.
 - Backup automático, restauração, remoção/restauração de pacotes e limpeza agrupam ações elevadas em um único prompt.
 - Para usar tudo sem repetir o UAC, inicie o app como administrador (botão direito → "Executar como administrador").
-- **Nenhuma** alteração é feita sem confirmação (opção habilitada por padrão); a simulação nunca confirma nem altera nada.
+- **Aplicação direta:** clicar em aplicar/reverter executa imediatamente, sem diálogo de confirmação. Conflitos são avisados, mas não bloqueiam. A simulação continua sem alterar nada.
 
 ## Dados e privacidade
 

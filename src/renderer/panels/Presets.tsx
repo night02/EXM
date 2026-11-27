@@ -10,10 +10,9 @@ import type { Notify } from '../App'
 
 interface Props {
   notify: Notify
-  confirmBeforeApply: boolean
 }
 
-export default function Presets({ notify, confirmBeforeApply }: Props) {
+export default function Presets({ notify }: Props) {
   const [presets, setPresets] = useState<Preset[]>([])
   const [history, setHistory] = useState<TweakHistoryEntry[]>([])
   const [definitions, setDefinitions] = useState<TweakDefinition[]>([])
@@ -43,19 +42,12 @@ export default function Presets({ notify, confirmBeforeApply }: Props) {
       notify('Este preset não possui tweaks.', 'error')
       return
     }
-    if (confirmBeforeApply && !window.confirm(
-      `Aplicar o preset "${preset.name}" com ${preset.tweakIds.length} tweak(s)?\n\n` +
-      preset.tweakIds.slice(0, 12).map((id) => `• ${nameOf(id)}`).join('\n') +
-      (preset.tweakIds.length > 12 ? `\n… e mais ${preset.tweakIds.length - 12}` : '')
-    )) return
     setBusy(true)
     try {
       const conflicts = await window.api.tweaks.detectConflicts(preset.tweakIds)
-      if (conflicts.length && !window.confirm(
-        `Atenção: ${conflicts.length} conflito(s) detectado(s):\n\n` +
-        conflicts.map((c) => `${nameOf(c.a)} ↔ ${nameOf(c.b)}: ${c.reason}`).join('\n') +
-        '\n\nDeseja continuar mesmo assim?'
-      )) return
+      if (conflicts.length) {
+        notify(`${conflicts.length} conflito(s) detectado(s). A aplicação continuará.`, 'error')
+      }
       const outcome = await window.api.tweaks.apply(preset.tweakIds, { verify: true })
       setLastRun(outcome)
       if (outcome.rolledBack) notify('Execução interrompida e estado anterior restaurado.', 'error')

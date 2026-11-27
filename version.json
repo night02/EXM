@@ -1,5 +1,5 @@
 {
-  "version": "0.5.2",
-  "setup": "dist/Nexus Optimizer Setup 0.5.2.exe",
-  "notes": "Versão 0.5.2: interface reformulada com sidebar agrupada, hierarquia visual, novos componentes e textos de privacidade atualizados."
+  "version": "0.5.3",
+  "setup": "dist/Nexus Optimizer Setup 0.5.3.exe",
+  "notes": "Versão 0.5.3: atualização agora verifica a cada 10 minutos e mostra uma janela visível quando o instalador é aberto."
 }
