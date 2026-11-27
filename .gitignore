@@ -1,6 +1,6 @@
 node_modules/
 out/
 dist/*
-!dist/Nexus Optimizer Setup 0.5.0.exe
+!dist/Nexus Optimizer Setup 0.5.1.exe
 *.log
 .DS_Store

@@ -6,7 +6,7 @@ Funciona **localmente**: sem login, sem analytics, sem telemetria e sem hardware
 
 ## Status
 
-`v0.5.0` — **105 tweaks**, presets e histórico com undo, rollback automático, verificação de backup, monitoramento SMART/bateria, watchdog persistente opt-in, overlay de jogo, debloat para todos os usuários e modo portátil.
+`v0.5.1` — **105 tweaks**, presets e histórico com undo, rollback automático, verificação de backup, monitoramento SMART/bateria, watchdog persistente opt-in, overlay de jogo, debloat para todos os usuários, modo portátil e **atualização automática**.
 
 | Módulo | O que faz |
 | --- | --- |
@@ -18,8 +18,8 @@ Funciona **localmente**: sem login, sem analytics, sem telemetria e sem hardware
 | Hardware | Inventário, sensores via WMI/Libre/OpenHardwareMonitor/`nvidia-smi`, **gráficos em tempo real**, **saúde SMART dos discos**, **bateria** e alerta de temperatura na bandeja |
 | Backup / restore | Snapshot de HKCU/HKLM, serviços, energia, hibernação, USB e TCP; backup automático antes de tweaks sensíveis e **verificação de integridade** |
 | Configurações | Tema, inicialização, confirmação, bandeja, watchdog persistente, overlay, limite de temperatura, logs com filtro e **exportação de diagnóstico** |
-| Bandeja | Ícone próprio, menu de contexto, alertas térmicos, atalhos do watchdog e "Verificar atualização" |
-| Atualizações | Consulta GitHub Releases (ou `version.json`) ao iniciar e **sempre pergunta** se deseja baixar/instalar uma versão mais nova |
+| Bandeja | Ícone próprio, menu de contexto, alertas térmicos, atalhos do watchdog e "Atualizar agora" |
+| Atualizações | Consulta GitHub Releases (ou `version.json`) ao iniciar e **baixa/instala automaticamente** quando há versão mais nova |
 
 ## Como executar
 
@@ -41,8 +41,8 @@ npm run dist
 ```
 
 Saídas em `dist\`:
-- `Nexus Optimizer 0.5.0.exe` — portátil, sem instalação.
-- `Nexus Optimizer Setup 0.5.0.exe` — instalador NSIS com atalhos e escolha de diretório.
+- `Nexus Optimizer 0.5.1.exe` — portátil, sem instalação.
+- `Nexus Optimizer Setup 0.5.1.exe` — instalador NSIS com atalhos e escolha de diretório.
 
 **Modo portátil real:** crie um arquivo vazio `portable-mode.json` na mesma pasta do executável. Configurações, backups e logs passam a ficar em `Nexus Optimizer Data\` ao lado do `.exe`, sem tocar em `%APPDATA%`.
 
@@ -52,7 +52,7 @@ Saídas em `dist\`:
 
 Ao iniciar, o app faz uma única consulta a `https://api.github.com/repos/night02/EXM/releases/latest`. Se não houver Release publicada, ele usa o `version.json` versionado no repositório, que aponta para o instalador em `dist\`.
 
-Se a versão remota for maior que a instalada, aparece uma pergunta com três opções: **Baixar e instalar**, **Ver no GitHub** e **Agora não**. A resposta **não é lembrada**: a pergunta volta no próximo início. O download vai para `%TEMP%` e o instalador é aberto somente após confirmação. Também há o atalho **Verificar atualização** no menu da bandeja.
+Se a versão remota for maior que a instalada, o app **baixa o instalador para `%TEMP%` e o abre automaticamente**, sem pedir confirmação. Um aviso aparece na bandeja e o resultado é registrado em `nexus.log`. Também há o atalho **Atualizar agora** no menu da bandeja. Se o download falhar, a página de releases é aberta como fallback.
 
 Durante o desenvolvimento, `npm run dev` abre a janela com hot reload. `npm run preview` abre a versão compilada em `out\`.
 
@@ -113,4 +113,5 @@ version.json         Manifest usado pelo aviso de atualização quando não há 
 - SMART depende dos cmdlets `Storage` e de o disco exponha contadores de confiabilidade; em alguns sistemas o painel fica vazio.
 - A bateria usa `powercfg /batteryreport /xml`; em desktops ou sem permissão o relatório pode não ser gerado.
 - O FPS do overlay é estimado por `requestAnimationFrame` no processo do overlay, não por contador de GPU.
+- A atualização automática abre o instalador, mas o Windows ainda pode exibir **UAC** ou o instalador pode pedir o fechamento do app antes de substituir arquivos em uso.
 - O app foi escrito para Windows 10/11 x64.

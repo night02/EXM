@@ -82,7 +82,7 @@ export default function App() {
         <div className="brand">
           <span className="brand-mark"><Cpu size={18} strokeWidth={2.4} /></span>
           <span className="brand-name">NEXUS <b>OPTIMIZER</b></span>
-          <span className="brand-version">v0.5.0</span>
+          <span className="brand-version">v0.5.1</span>
         </div>
         <div className="titlebar-drag" />
         <div className="window-controls">

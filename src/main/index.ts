@@ -47,7 +47,7 @@ import {
 } from './core/presets'
 import { getDiskHealth, getBatteryHealth, buildDiagnostics, formatDiagnostics } from './core/monitoring'
 import { isPortable } from './core/paths'
-import { checkForUpdate, downloadUpdate, releasesPage } from './core/updates'
+import { checkForUpdate, downloadUpdate } from './core/updates'
 
 const SETTINGS_KEY = 'settings'
 const STATES_KEY = 'tweak-states'
@@ -69,7 +69,7 @@ let tray: Tray | null = null
 let quitting = false
 let alertTimer: NodeJS.Timeout | null = null
 let lastAlertAt = 0
-let updatePromptShown = false
+let updateAttempted = false
 
 function appIcon(): string {
   return join(__dirname, '../../build/icon.ico')
@@ -531,8 +531,8 @@ function buildTrayMenu(): void {
     },
     { type: 'separator' },
     {
-      label: 'Verificar atualização',
-      click: () => { void promptForUpdate(true) }
+      label: 'Atualizar agora',
+      click: () => { void autoUpdate(true) }
     },
     {
       label: 'Sair',
@@ -551,46 +551,32 @@ function rendererUrl(query = ''): string {
   return `${file}${query}`
 }
 
-/** Pergunta sempre ao iniciar (ou quando chamado pela bandeja) se deseja atualizar. */
-async function promptForUpdate(force = false): Promise<void> {
-  if (updatePromptShown && !force) return
-  updatePromptShown = true
+/** Baixa e instala automaticamente a versão mais nova, sem pedir confirmação. */
+async function autoUpdate(force = false): Promise<void> {
+  if (updateAttempted && !force) return
+  updateAttempted = true
   const info = await checkForUpdate()
   if (!info) return
-  log('info', 'updates', `Versão ${info.version} disponível; perguntando ao usuário.`)
 
-  const notes = info.notes.trim()
-    ? `\n\n${info.notes.trim().split(/\r?\n/).filter(Boolean).slice(0, 8).join('\n')}`
-    : ''
-  const options: Electron.MessageBoxOptions = {
-    type: 'info',
-    title: 'Nexus Optimizer — atualização disponível',
-    message: `Nova versão ${info.version} disponível`,
-    detail: `A versão atual é ${app.getVersion()}. Deseja baixar e instalar a atualização?${notes}`,
-    buttons: ['Baixar e instalar', 'Ver no GitHub', 'Agora não'],
-    defaultId: 0,
-    cancelId: 2,
-    noLink: true
+  log('info', 'updates', `Versão ${info.version} encontrada; atualizando automaticamente.`)
+  if (tray) {
+    tray.displayBalloon({
+      title: 'Nexus Optimizer — atualização automática',
+      content: `Versão ${info.version} sendo baixada e instalada.`
+    })
   }
-  const answer = mainWindow && !mainWindow.isDestroyed()
-    ? await dialog.showMessageBox(mainWindow, options)
-    : await dialog.showMessageBox(options)
-
-  if (answer.response === 1) {
-    await shell.openExternal(info.releaseUrl)
-    return
-  }
-  if (answer.response !== 0) return
 
   try {
     const installer = await downloadUpdate(info)
     const failure = await shell.openPath(installer)
     if (failure) {
       log('error', 'updates', `Falha ao abrir instalador: ${failure}`)
-      await shell.openExternal(releasesPage())
+      await shell.openExternal(info.releaseUrl)
+      return
     }
+    log('success', 'updates', `Instalador da versão ${info.version} aberto automaticamente.`)
   } catch (error) {
-    log('error', 'updates', `Falha ao baixar atualização: ${String(error)}`)
+    log('error', 'updates', `Falha na atualização automática: ${String(error)}`)
     await shell.openExternal(info.releaseUrl)
   }
 }
@@ -729,7 +715,7 @@ app.whenReady().then(() => {
   if (getSettings().gameOverlay) createOverlay()
   startTemperatureAlerts()
   log('info', 'app', `Nexus Optimizer iniciado (admin: ${isAdmin()}, portátil: ${isPortable()})`)
-  setTimeout(() => { void promptForUpdate() }, 2500)
+  setTimeout(() => { void autoUpdate() }, 2500)
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()
