@@ -8,8 +8,31 @@ const add = (path: string, name: string, type: 'REG_DWORD' | 'REG_SZ' | 'REG_QWO
 const del = (path: string, name: string) =>
   `reg delete "${path}" /v "${name}" /f 2>$null | Out-Null`
 
+const psQuote = (value: string) => `'${value.replace(/'/g, "''")}'`
+
+/** Compara o valor lido do registro por igualdade exata (DWORD por inteiro, demais tipos por texto). */
 const check = (path: string, name: string, expected: string) =>
-  `$i = (reg query "${path}" /v "${name}" 2>$null | Out-String); if ($i -match '${expected}') { '1' } else { '0' }`
+  `try {
+    \$out = (reg query ${psQuote(path)} /v ${psQuote(name)} 2>\$null | Out-String)
+    \$rx = '^\\s*' + [regex]::Escape(${psQuote(name)}) + '\\s+(REG_[A-Z0-9_]+)\\s+(.+?)\\s*\$'
+    \$type = ''
+    \$raw = ''
+    foreach (\$ln in (\$out -split '\\r?\\n')) {
+      if (\$ln -match \$rx) { \$type = \$matches[1]; \$raw = \$matches[2].Trim() }
+    }
+    \$exp = ${psQuote(expected)}
+    \$ok = \$false
+    if (\$type -eq 'REG_DWORD' -or \$type -eq 'REG_QWORD') {
+      \$want = \$exp
+      if (\$want -match '^0[xX][0-9a-fA-F]+\$') { \$want = [Convert]::ToInt64(\$want.Substring(2), 16) }
+      elseif (\$want -match '^[0-9]+\$') { \$want = [Convert]::ToInt64(\$want, 10) }
+      \$have = \$raw
+      if (\$have -match '^0[xX][0-9a-fA-F]+\$') { \$have = [Convert]::ToInt64(\$have.Substring(2), 16) }
+      elseif (\$have -match '^[0-9]+\$') { \$have = [Convert]::ToInt64(\$have, 10) }
+      if ((\$want -is [long]) -and (\$have -is [long]) -and \$have -eq \$want) { \$ok = \$true }
+    } elseif (\$raw -ceq \$exp) { \$ok = \$true }
+    if (\$ok) { '1' } else { '0' }
+  } catch { '0' }`
 
 const serviceCheck = (name: string, startType: string) =>
   `try { if ((Get-Service -Name ${name} -ErrorAction Stop).StartType -eq '${startType}') { '1' } else { '0' } } catch { '0' }`
@@ -35,7 +58,7 @@ const BASE_TWEAKS: TweakDefinition[] = [
     category: 'visual', impact: 'low',
     apply: [add(DESKTOP_METRICS, 'MinAnimate', 'REG_SZ', '1')],
     revert: [add(DESKTOP_METRICS, 'MinAnimate', 'REG_SZ', '0')],
-    check: check(DESKTOP_METRICS, 'MinAnimate', '0x1')
+    check: check(DESKTOP_METRICS, 'MinAnimate', '1')
   },
   {
     id: 'visual-transparency',
@@ -166,7 +189,7 @@ const BASE_TWEAKS: TweakDefinition[] = [
     name: 'Plano de desempenho máximo',
     description: 'Ativa o plano oculto Ultimate Performance (consome mais energia).',
     category: 'power', impact: 'high', admin: true,
-    apply: ['powercfg -duplicatescheme e9a42b02-d5df-448d-aa00-03f14749eb61 | Out-Null; powercfg -setactive e9a42b02-d5df-448d-aa00-03f14749eb61 | Out-Null'],
+    apply: ['powercfg -setactive e9a42b02-d5df-448d-aa00-03f14749eb61 | Out-Null'],
     revert: ['powercfg -setactive 381b4222-f694-41f0-9685-ff5bb260df2e | Out-Null'],
     check: powershellCheck("(powercfg /getactivescheme | Out-String) -match 'e9a42b02'")
   },
@@ -201,12 +224,12 @@ const BASE_TWEAKS: TweakDefinition[] = [
   },
   {
     id: 'net-lso',
-    name: 'Large Send Offload',
-    description: 'Desativa o LSO, que pode causar travamentos em alguns jogos online.',
+    name: 'Desativar Large Send Offload',
+    description: 'Desativa o LSO de IPv4 e IPv6, que pode causar travamentos em alguns jogos online.',
     category: 'network', impact: 'low', admin: true,
-    apply: ["Get-NetAdapter | Enable-NetAdapterLso -IPv4 -ErrorAction SilentlyContinue; Get-NetAdapter | Enable-NetAdapterLso -IPv6 -ErrorAction SilentlyContinue"],
-    revert: ["Get-NetAdapter | Disable-NetAdapterLso -IPv4 -ErrorAction SilentlyContinue; Get-NetAdapter | Disable-NetAdapterLso -IPv6 -ErrorAction SilentlyContinue"],
-    check: powershellCheck("((Get-NetAdapter | Where-Object Status -eq 'Up' | Get-NetAdapterAdvancedProperty -ErrorAction SilentlyContinue | Where-Object DisplayName -match 'Large Send Offload' | Select-Object -First 1 -ExpandProperty DisplayValue) -match 'Enabled')")
+    apply: ["Get-NetAdapter | Disable-NetAdapterLso -IPv4 -ErrorAction SilentlyContinue; Get-NetAdapter | Disable-NetAdapterLso -IPv6 -ErrorAction SilentlyContinue"],
+    revert: ["Get-NetAdapter | Enable-NetAdapterLso -IPv4 -ErrorAction SilentlyContinue; Get-NetAdapter | Enable-NetAdapterLso -IPv6 -ErrorAction SilentlyContinue"],
+    check: powershellCheck("((Get-NetAdapter | Where-Object Status -eq 'Up' | Get-NetAdapterAdvancedProperty -ErrorAction SilentlyContinue | Where-Object DisplayName -match 'Large Send Offload' | Select-Object -First 1 -ExpandProperty DisplayValue) -eq 'Disabled')")
   },
 
   // ---------------- Privacy ----------------
@@ -279,9 +302,9 @@ const BASE_TWEAKS: TweakDefinition[] = [
   // ---------------- System ----------------
   {
     id: 'system-uac',
-    name: 'Avisos do UAC',
-    description: 'Reduz o nível de notificação do UAC (não desativa o UAC).',
-    category: 'system', impact: 'medium', admin: true, reboot: true,
+    name: 'Elevação silenciosa para administradores (não recomendado)',
+    description: 'AVISO: eleva processos de administradores sem pedir confirmação (ConsentPromptBehaviorAdmin=0). Malware executado por um admin ganha privilégios elevados sem aviso.',
+    category: 'system', impact: 'high', admin: true, reboot: true,
     apply: [add('HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System', 'ConsentPromptBehaviorAdmin', 'REG_DWORD', 0)],
     revert: [add('HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System', 'ConsentPromptBehaviorAdmin', 'REG_DWORD', 5)],
     check: check('HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System', 'ConsentPromptBehaviorAdmin', '0x0')

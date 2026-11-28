@@ -407,11 +407,24 @@ export async function undoHistory(id: string): Promise<{ ok: boolean; history: T
     }
   }
 
+  if (!ok) {
+    // Campos locais de diagnostico: shared/types.ts nao e alterado.
+    const failed = entry as TweakHistoryEntry & {
+      undoFailedAt?: string
+      undoError?: string
+    }
+    failed.undoFailedAt = new Date().toISOString()
+    failed.undoError = 'Reversao incompleta: estados nao foram atualizados.'
+    writeJson(HISTORY_KEY, history)
+    log('error', 'presets', `Falha ao desfazer ${entry.label}: estados anteriores preservados (podem existir alteracoes parciais).`)
+    return { ok: false, history: readHistory() }
+  }
+
   entry.undone = true
   writeJson(HISTORY_KEY, history)
 
   const states = readJson<TweakState>(STATES_KEY, {})
   writeJson(STATES_KEY, { ...states, ...copyState(entry.before) })
-  log(ok ? 'success' : 'warn', 'presets', `${ok ? 'Desfeito' : 'Desfazer parcial'}: ${entry.label}`)
-  return { ok, history: readHistory() }
+  log('success', 'presets', `Desfeito: ${entry.label}`)
+  return { ok: true, history: readHistory() }
 }

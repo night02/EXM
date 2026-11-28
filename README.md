@@ -6,9 +6,9 @@ Funciona **localmente**: sem login, sem analytics, sem telemetria e sem hardware
 
 ## Status
 
-`v0.5.8` — **111 tweaks**, presets e histórico com undo, rollback automático, verificação de backup, monitoramento SMART/bateria, watchdog persistente opt-in, overlay de jogo, debloat para todos os usuários, modo portátil, **atualização automática que instala em silêncio e reinicia o app sozinha**, interface reformulada e **inicialização/CPU/RAM otimizados** (checks em lote, caches de hardware/SMART/bateria, watchdog filtrado e overlay inativo quando invisível).
+`v0.5.9` — **111 tweaks**, presets e histórico com undo, rollback automático, verificação de backup, monitoramento SMART/bateria, watchdog persistente opt-in, overlay de jogo, debloat para todos os usuários, modo portátil, **atualização automática que instala em silêncio e reinicia o app sozinha**, interface reformulada e **inicialização/CPU/RAM otimizados** (checks em lote, caches de hardware/SMART/bateria, watchdog filtrado e overlay inativo quando invisível).
 
-Os seis ajustes adicionados nesta versão são equivalentes locais de efeitos encontrados em outros otimizadores: habilitar pontos de restauração, resolução global de timer e desativação de EEE, Green Ethernet, moderação de interrupções e Wake-on-LAN em todas as placas de rede. Nenhum script, nome ou asset externo foi copiado.
+A 0.5.9 corrige os tweaks `net-lso` e `visual-aero-peek`, que estavam invertidos, e troca a checagem de registro por comparação exata (antes, um valor como `400` casava com `0` e o tweak aparecia ativo sem ter sido aplicado). A atualização automática agora só instala assets da versão da tag com digest SHA256 e cabeçalho PE válidos, e **não fecha o app** se o agendador falhar. Rollback e "Reverter" passam a usar os valores originais capturados, e falhas de check ou backup não mais apagam estados reais. A interface ganhou confirmações para ações destrutivas, toasts acessíveis, cartão de atualização e sincronização de estados após desfazer.
 
 | Módulo | O que faz |
 | --- | --- |
@@ -43,8 +43,8 @@ npm run dist
 ```
 
 Saídas em `dist\`:
-- `Nexus Optimizer 0.5.8.exe` — portátil, sem instalação.
-- `Nexus Optimizer Setup 0.5.8.exe` — instalador NSIS com atalhos e escolha de diretório.
+- `Nexus Optimizer 0.5.9.exe` — portátil, sem instalação.
+- `Nexus Optimizer Setup 0.5.9.exe` — instalador NSIS com atalhos e escolha de diretório.
 
 **Modo portátil real:** crie um arquivo vazio `portable-mode.json` na mesma pasta do executável. Configurações, backups e logs passam a ficar em `Nexus Optimizer Data\` ao lado do `.exe`, sem tocar em `%APPDATA%`.
 
@@ -58,8 +58,8 @@ Saídas em `dist\`:
 4. Crie e envie a tag correspondente:
 
 ```powershell
-git tag v0.5.8
-git push origin v0.5.8
+git tag v0.5.9
+git push origin v0.5.9
 ```
 
 O workflow `.github\workflows\release.yml` cria automaticamente a Release no GitHub e anexa `dist\Nexus Optimizer Setup <versão>.exe`. É essa Release que o app consulta primeiro para avisar/atualizar; o `version.json` continua como fallback.

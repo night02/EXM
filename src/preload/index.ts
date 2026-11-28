@@ -26,6 +26,7 @@ const api: Api = {
     clearHistory: () => invoke('presets:clearHistory')
   },
   system: {
+    version: () => invoke('system:version'),
     info: () => invoke('system:info'),
     sensors: () => invoke('system:sensors'),
     diskHealth: () => invoke('system:diskHealth'),
@@ -72,6 +73,10 @@ const api: Api = {
     maximize: () => invoke('window:maximize'),
     close: () => invoke('window:close')
   },
+  update: {
+    check: () => invoke('update:check'),
+    install: () => invoke('update:install')
+  },
   onLog: (callback) => {
     const listener = (_event: Electron.IpcRendererEvent, entry: Parameters<typeof callback>[0]) => callback(entry)
     ipcRenderer.on('log:line', listener)
@@ -86,6 +91,16 @@ const api: Api = {
     const listener = (_event: Electron.IpcRendererEvent, record: Parameters<typeof callback>[0]) => callback(record)
     ipcRenderer.on('backup:created', listener)
     return () => ipcRenderer.removeListener('backup:created', listener)
+  },
+  onTweaksStatesChanged: (callback) => {
+    const listener = (_event: Electron.IpcRendererEvent, states: Parameters<typeof callback>[0]) => callback(states)
+    ipcRenderer.on('tweaks:statesChanged', listener)
+    return () => ipcRenderer.removeListener('tweaks:statesChanged', listener)
+  },
+  onUpdateStatus: (callback) => {
+    const listener = (_event: Electron.IpcRendererEvent, status: Parameters<typeof callback>[0]) => callback(status)
+    ipcRenderer.on('update:status', listener)
+    return () => ipcRenderer.removeListener('update:status', listener)
   },
   onGameState: (callback) => {
     const listener = (_event: Electron.IpcRendererEvent, state: Parameters<typeof callback>[0]) => callback(state)

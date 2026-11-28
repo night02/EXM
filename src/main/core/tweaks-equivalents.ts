@@ -7,8 +7,34 @@ type Pair = { apply: string[]; revert: string[]; check: string }
 const addDword = (path: string, name: string, value: number) =>
   `reg add "${path}" /v "${name}" /t REG_DWORD /d ${value} /f | Out-Null`
 
+const psQuote = (value: string) => `'${value.replace(/'/g, "''")}'`
+
+/** Compara o valor lido do registro por igualdade exata (DWORD por inteiro, demais tipos por texto). */
+const check = (path: string, name: string, expected: string) =>
+  `try {
+    \$out = (reg query ${psQuote(path)} /v ${psQuote(name)} 2>\$null | Out-String)
+    \$rx = '^\\s*' + [regex]::Escape(${psQuote(name)}) + '\\s+(REG_[A-Z0-9_]+)\\s+(.+?)\\s*\$'
+    \$type = ''
+    \$raw = ''
+    foreach (\$ln in (\$out -split '\\r?\\n')) {
+      if (\$ln -match \$rx) { \$type = \$matches[1]; \$raw = \$matches[2].Trim() }
+    }
+    \$exp = ${psQuote(expected)}
+    \$ok = \$false
+    if (\$type -eq 'REG_DWORD' -or \$type -eq 'REG_QWORD') {
+      \$want = \$exp
+      if (\$want -match '^0[xX][0-9a-fA-F]+\$') { \$want = [Convert]::ToInt64(\$want.Substring(2), 16) }
+      elseif (\$want -match '^[0-9]+\$') { \$want = [Convert]::ToInt64(\$want, 10) }
+      \$have = \$raw
+      if (\$have -match '^0[xX][0-9a-fA-F]+\$') { \$have = [Convert]::ToInt64(\$have.Substring(2), 16) }
+      elseif (\$have -match '^[0-9]+\$') { \$have = [Convert]::ToInt64(\$have, 10) }
+      if ((\$want -is [long]) -and (\$have -is [long]) -and \$have -eq \$want) { \$ok = \$true }
+    } elseif (\$raw -ceq \$exp) { \$ok = \$true }
+    if (\$ok) { '1' } else { '0' }
+  } catch { '0' }`
+
 const checkDword = (path: string, name: string, value: number) =>
-  `$i = (reg query "${path}" /v "${name}" 2>$null | Out-String); if ($i -match '0x${value.toString(16)}') { '1' } else { '0' }`
+  check(path, name, `0x${value.toString(16)}`)
 
 const dwordToggle = (path: string, name: string, on: number, off: number): Pair => ({
   apply: [addDword(path, name, on)],

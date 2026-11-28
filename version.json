@@ -1,5 +1,5 @@
 {
-  "version": "0.5.8",
-  "setup": "dist/Nexus Optimizer Setup 0.5.8.exe",
-  "notes": "Versão 0.5.8: seis ajustes equivalentes implementados localmente (pontos de restauração, resolução de timer e quatro opções de placa de rede), além da atualização automática silenciosa com reinício, das otimizações de inicialização/CPU/RAM e das novas tentativas em falhas de rede."
+  "version": "0.5.9",
+  "setup": "dist/Nexus Optimizer Setup 0.5.9.exe",
+  "notes": "Versão 0.5.9: atualização com validação de asset/hash e falha sem fechar o app, rollback e revert com valores originais, estados preservados em falhas de check, confirmações e feedback na interface, além das correções dos tweaks LSO, Aero Peek, UAC e plano de energia."
 }

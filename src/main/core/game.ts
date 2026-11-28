@@ -35,11 +35,27 @@ interface GameSession {
   previous: GameSystemState
 }
 
+/**
+ * Extensao local de perfis importados. `shared/types.ts` nao e alterado: o campo
+ * extra preserva o opt-in explicito para executar customCommands automaticamente.
+ */
+interface ImportedGameProfile extends GameProfile {
+  allowAutoCustomCommands?: boolean
+}
+
 const sessions = new Map<string, GameSession>()
 let watcherTimer: NodeJS.Timeout | null = null
 let watcherEnabled = false
 let watcherBusy = false
+let watcherQueue: Promise<void> = Promise.resolve()
 let emitState: (profileId: string, active: boolean) => void = () => {}
+
+/** Serializa tick, ativacoes manuais e desativacoes na mesma fila do watchdog. */
+function enqueueWatcherTask<T>(task: () => Promise<T>): Promise<T> {
+  const result = watcherQueue.then(task, task)
+  watcherQueue = result.then(() => undefined, () => undefined)
+  return result
+}
 
 /** Liga o envio de eventos para o renderer (chamado pelo processo principal). */
 export function bindGameStateEmitter(fn: (profileId: string, active: boolean) => void): void {
@@ -86,11 +102,13 @@ export function parseProfileBundle(raw: string): GameProfile[] {
     const source = Array.isArray(data?.profiles) ? data.profiles : Array.isArray(data) ? data : []
     const plans: GameProfile['powerPlan'][] = ['balanced', 'high', 'ultimate']
     const priorities: GameProfile['processPriority'][] = ['normal', 'above', 'high']
-    const result: GameProfile[] = []
+    const result: ImportedGameProfile[] = []
     for (const entry of source) {
       if (!entry || typeof entry !== 'object') continue
-      const p = entry as Partial<GameProfile>
+      const p = entry as Partial<ImportedGameProfile>
       if (typeof p.name !== 'string' || !p.name.trim()) continue
+      const customCommands = typeof p.customCommands === 'string' ? p.customCommands.slice(0, 20000) : ''
+      const explicitOptIn = p.allowAutoCustomCommands === true
       result.push({
         id: typeof p.id === 'string' && p.id ? p.id : `import-${Date.now()}-${result.length}`,
         name: p.name.slice(0, 120),
@@ -99,8 +117,10 @@ export function parseProfileBundle(raw: string): GameProfile[] {
         processPriority: priorities.includes(p.processPriority as GameProfile['processPriority']) ? p.processPriority! : 'normal',
         disableGameBar: !!p.disableGameBar,
         disableNotifications: !!p.disableNotifications,
-        customCommands: typeof p.customCommands === 'string' ? p.customCommands.slice(0, 20000) : '',
-        autoApply: p.autoApply !== false,
+        customCommands,
+        // Importados com comandos customizados exigem opt-in explicito no perfil.
+        autoApply: p.autoApply !== false && (!customCommands.trim() || explicitOptIn),
+        ...(explicitOptIn ? { allowAutoCustomCommands: true } : {}),
         titleMatch: typeof p.titleMatch === 'string' ? p.titleMatch.slice(0, 200) : ''
       })
     }
@@ -113,10 +133,24 @@ export function parseProfileBundle(raw: string): GameProfile[] {
 /** Mescla perfis importados com os atuais, sobrescrevendo IDs iguais. */
 export function mergeProfiles(incoming: GameProfile[]): GameProfile[] {
   const all = listProfiles()
+  let disabled = 0
   for (const profile of incoming) {
+    const item = profile as ImportedGameProfile
+    const customCommands = typeof profile.customCommands === 'string' ? profile.customCommands : ''
+    const explicitOptIn = item.allowAutoCustomCommands === true
+    const autoApply = profile.autoApply !== false && (!customCommands.trim() || explicitOptIn)
+    if (!autoApply && customCommands.trim()) disabled++
+    const entry: ImportedGameProfile = {
+      ...profile,
+      autoApply,
+      ...(explicitOptIn ? { allowAutoCustomCommands: true } : {})
+    }
     const index = all.findIndex((p) => p.id === profile.id)
-    if (index >= 0) all[index] = profile
-    else all.push(profile)
+    if (index >= 0) all[index] = entry
+    else all.push(entry)
+  }
+  if (disabled) {
+    log('warn', 'game', `${disabled} perfil(is) importado(s) com customCommands ficou(aram) sem aplicacao automatica (opt-in explicito necessario).`)
   }
   writeJson(STORE_KEY, all)
   if (watcherEnabled && !watcherTimer) startWatcher()
@@ -126,8 +160,16 @@ export function mergeProfiles(incoming: GameProfile[]): GameProfile[] {
 export function saveProfile(profile: GameProfile): GameProfile[] {
   const all = listProfiles()
   const index = all.findIndex((p) => p.id === profile.id)
-  if (index >= 0) all[index] = profile
-  else all.push(profile)
+  const previous = index >= 0 ? all[index] as ImportedGameProfile : null
+  const optIn = previous?.allowAutoCustomCommands === true ||
+    (profile as ImportedGameProfile).allowAutoCustomCommands === true
+  const saved: ImportedGameProfile = {
+    ...profile,
+    autoApply: profile.autoApply !== false,
+    ...(optIn ? { allowAutoCustomCommands: true } : {})
+  }
+  if (index >= 0) all[index] = saved
+  else all.push(saved)
   writeJson(STORE_KEY, all)
   log('info', 'game', `Perfil salvo: ${profile.name}`)
   if (watcherEnabled && !watcherTimer) startWatcher()
@@ -135,7 +177,10 @@ export function saveProfile(profile: GameProfile): GameProfile[] {
 }
 
 export async function deleteProfile(id: string): Promise<GameProfile[]> {
-  if (sessions.has(id)) await deactivate(id)
+  await enqueueWatcherTask(async () => {
+    // Reverifica na fila: o tick pode ter encerrado/criado a sessao enquanto esperavamos.
+    if (sessions.has(id)) await deactivate(id)
+  })
   const all = listProfiles().filter((p) => p.id !== id)
   writeJson(STORE_KEY, all)
   return all
@@ -166,7 +211,8 @@ function watchCriteria(): WatchCriteria {
   const paths: string[] = []
   const titles: string[] = []
   for (const profile of listProfiles()) {
-    if (profile.autoApply === false) continue
+    // Perfis ativados manualmente tambem precisam de monitor para restaurar ao sair.
+    if (profile.autoApply === false && !sessions.has(profile.id)) continue
     if (profile.exePath) paths.push(normalizePath(profile.exePath))
     const title = profile.titleMatch?.trim().toLowerCase()
     if (title) titles.push(title)
@@ -235,26 +281,47 @@ async function restoreState(previous: GameSystemState): Promise<void> {
   const elevated: string[] = []
   const local: string[] = []
 
+  // Nao ha "ausencia" de plano ativo: sem plano capturado nao ha o que restaurar.
   if (previous.powerScheme && /^[0-9a-f-]{36}$/i.test(previous.powerScheme)) {
     elevated.push(`powercfg -setactive ${previous.powerScheme} | Out-Null`)
   }
-  if (previous.gameDvr !== null) {
-    local.push(`reg add ${psQuote(toRegPath(GAME_DVR_KEY))} /v GameDVR_Enabled /t REG_DWORD /d ${previous.gameDvr} /f | Out-Null`)
-  }
-  if (previous.gameBar !== null) {
-    local.push(`reg add ${psQuote(toRegPath(GAME_BAR_KEY))} /v WindowsGameRecordingEnabled /t REG_DWORD /d ${previous.gameBar} /f | Out-Null`)
-  }
-  if (previous.notifications !== null) {
-    local.push(`reg add ${psQuote(toRegPath(NOTIFICATIONS_KEY))} /v NOC_GLOBAL_SETTING_TOASTS_ENABLED /t REG_DWORD /d ${previous.notifications} /f | Out-Null`)
+
+  const dwords: Array<{ path: string; name: string; value: number | null | undefined }> = [
+    { path: toRegPath(GAME_DVR_KEY), name: 'GameDVR_Enabled', value: previous.gameDvr },
+    { path: toRegPath(GAME_BAR_KEY), name: 'WindowsGameRecordingEnabled', value: previous.gameBar },
+    { path: toRegPath(NOTIFICATIONS_KEY), name: 'NOC_GLOBAL_SETTING_TOASTS_ENABLED', value: previous.notifications }
+  ]
+  for (const { path, name, value } of dwords) {
+    // Valor ausente (null/undefined) deve ser apagado, nao mantido como 0.
+    local.push(value == null
+      ? `reg delete ${psQuote(path)} /v ${name} /f 2>$null | Out-Null`
+      : `reg add ${psQuote(path)} /v ${name} /t REG_DWORD /d ${value} /f | Out-Null`)
   }
 
   if (elevated.length) await runElevated(elevated.join('\n'))
   if (local.length) await runPowerShell(local.join('\n'))
 }
 
-export async function activate(profileId: string): Promise<ExecResult[]> {
+/**
+ * Aplicacao usada tanto pelo watchdog quanto pela ativacao manual (IPC).
+ * Captura o estado ANTES de aplicar e registra a sessao para que deactivate()
+ * restaure o sistema e o overlay/renderer recebam o evento de perfil ativo.
+ */
+async function applyProfile(profileId: string): Promise<ExecResult[]> {
   const profile = listProfiles().find((p) => p.id === profileId)
   if (!profile) return [{ success: false, stdout: '', stderr: 'Perfil nao encontrado.' }]
+
+  const captured = await captureState()
+  if (!sessions.has(profileId)) {
+    sessions.set(profileId, {
+      profileId,
+      startedAt: new Date().toISOString(),
+      previous: captured
+    })
+    // Perfil manual tambem precisa do tick para restaurar quando o processo sair.
+    if (watcherEnabled && !watcherTimer) startWatcher()
+  }
+  emitState(profileId, true)
 
   const results: ExecResult[] = []
   log('info', 'game', `Ativando perfil: ${profile.name}`)
@@ -300,9 +367,14 @@ Write-Output 'Notificacoes desativadas.'
   return results
 }
 
+/** Ativacao manual: usa a mesma fila do watchdog para nao correr com tick/desativacao. */
+export async function activate(profileId: string): Promise<ExecResult[]> {
+  return enqueueWatcherTask(() => applyProfile(profileId))
+}
+
 async function deactivate(profileId: string): Promise<void> {
-  const session = sessions.get(profileId)
-  if (!session) return
+  if (!sessions.has(profileId)) return
+  const session = sessions.get(profileId)!
   const profile = listProfiles().find((p) => p.id === profileId)
   log('info', 'game', `Jogo encerrado: ${profile?.name || profileId} — restaurando estado anterior`)
   await restoreState(session.previous)
@@ -311,43 +383,43 @@ async function deactivate(profileId: string): Promise<void> {
   log('success', 'game', `Estado restaurado apos ${profile?.name || profileId}`)
 }
 
-async function tick(): Promise<void> {
-  if (watcherBusy) return
-  watcherBusy = true
+async function runTick(): Promise<void> {
   try {
+    if (!watcherEnabled) return
     const criteria = watchCriteria()
     if (!criteria.paths.length && !criteria.titles.length) return
     const entries = await listProcessEntries(criteria)
     const paths = new Set(entries.map((e) => normalizePath(e.path)))
     for (const profile of listProfiles()) {
-      if (profile.autoApply === false) continue
+      const hasSession = sessions.has(profile.id)
+      if (profile.autoApply === false && !hasSession) continue
       const key = profile.exePath ? normalizePath(profile.exePath) : ''
       let running = !!key && paths.has(key)
       const titleNeedle = profile.titleMatch?.trim().toLowerCase()
       if (!running && titleNeedle) {
         running = entries.some((e) => e.title.toLowerCase().includes(titleNeedle))
       }
-      const session = sessions.get(profile.id)
-
-      if (running && !session) {
-        const previous = await captureState()
-        sessions.set(profile.id, {
-          profileId: profile.id,
-          startedAt: new Date().toISOString(),
-          previous
-        })
+      // Recheca na fila: ativacao manual/deleteProfile podem mudar a sessao.
+      if (running && !hasSession) {
         log('info', 'game', `Jogo detectado: ${profile.name} — aplicando perfil automaticamente`)
-        const results = await activate(profile.id)
+        const results = await applyProfile(profile.id)
         if (results.some((r) => !r.success)) {
           log('warn', 'game', `Algumas acoes falharam ao ativar ${profile.name}`)
         }
-        emitState(profile.id, true)
-      } else if (!running && session) {
+      } else if (!running && hasSession) {
         await deactivate(profile.id)
       }
     }
   } catch (error) {
     log('error', 'game', `Watchdog: ${String(error)}`)
+  }
+}
+
+async function tick(): Promise<void> {
+  if (watcherBusy) return
+  watcherBusy = true
+  try {
+    await enqueueWatcherTask(runTick)
   } finally {
     watcherBusy = false
   }
@@ -371,9 +443,12 @@ export async function stopWatcher(): Promise<void> {
     clearInterval(watcherTimer)
     watcherTimer = null
   }
-  for (const id of [...sessions.keys()]) {
-    await deactivate(id)
-  }
+  await enqueueWatcherTask(async () => {
+    for (const id of [...sessions.keys()]) {
+      // Pode ter sido desativado por deleteProfile enquanto esperavamos a vez.
+      if (sessions.has(id)) await deactivate(id)
+    }
+  })
   log('info', 'game', 'Monitor automatico de jogos desativado')
 }
 

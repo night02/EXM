@@ -48,10 +48,25 @@ import {
 import { getDiskHealth, getBatteryHealth, buildDiagnostics, formatDiagnostics } from './core/monitoring'
 import { isPortable } from './core/paths'
 import { checkForUpdate, downloadUpdate } from './core/updates'
-import { applyUpdateAndRestart } from './core/installer'
+import { applyUpdateAndRestart, readUpdateResult, writeUpdateResult } from './core/installer'
 
 const SETTINGS_KEY = 'settings'
 const STATES_KEY = 'tweak-states'
+const ORIGINALS_KEY = 'tweak-originals'
+const UPDATE_RESULT_KEY = 'update-result'
+
+interface OriginalValue {
+  path: string
+  name: string
+  type: string
+  value: string | null
+}
+
+interface UpdateStatus {
+  status: 'checking' | 'downloading' | 'installing' | 'done' | 'error'
+  version?: string
+  message?: string
+}
 
 const DEFAULT_SETTINGS: AppSettings = {
   theme: 'dark',
@@ -71,6 +86,9 @@ let alertTimer: NodeJS.Timeout | null = null
 let lastAlertAt = 0
 let updateBusy = false
 let lastNotifiedVersion = ''
+let notifiedErrorVersions = new Set<string>()
+let checkErrorNotified = false
+let lastUpdateFailureNotified = false
 let cachedSettings: AppSettings | null = null
 let watcherStartTimer: NodeJS.Timeout | null = null
 let updateInitTimer: NodeJS.Timeout | null = null
@@ -100,6 +118,39 @@ function getStates(): TweakState {
   return readJson<TweakState>(STATES_KEY, {})
 }
 
+/** IDs recebidos do renderer podem ser malformados: nunca confie neles. */
+function cleanIds(ids: unknown): string[] {
+  if (!Array.isArray(ids)) return []
+  const known = new Set(TWEAKS.map((t) => t.id))
+  return ids.filter((id): id is string => typeof id === 'string' && known.has(id))
+}
+
+function getOriginals(): Record<string, OriginalValue> {
+  return readJson<Record<string, OriginalValue>>(ORIGINALS_KEY, {})
+}
+
+/** Nunca persista lixo recebido pelo IPC. */
+function sanitizeSettingsPatch(patch: unknown): Partial<AppSettings> {
+  if (!patch || typeof patch !== 'object' || Array.isArray(patch)) return {}
+  const raw = patch as Record<string, unknown>
+  const next: Partial<AppSettings> = {}
+  if (raw.theme === 'dark' || raw.theme === 'light') next.theme = raw.theme
+  for (const key of [
+    'runAtStartup', 'minimizeToTray', 'gameAutoDetect', 'persistentWatchdog',
+    'gameOverlay'
+  ] as const) {
+    if (typeof raw[key] === 'boolean') next[key] = raw[key] as boolean
+  }
+  if (typeof raw.tempAlertC === 'number' && Number.isFinite(raw.tempAlertC)) {
+    next.tempAlertC = Math.min(120, Math.max(30, Math.round(raw.tempAlertC)))
+  }
+  return next
+}
+
+function emitUpdateStatus(status: UpdateStatus): void {
+  mainWindow?.webContents.send('update:status', status)
+}
+
 /** Executa os checks em lotes paralelos: antes eram 105 processos PowerShell por atualização. */
 async function runChecks(ids: string[]): Promise<Map<string, boolean>> {
   const values = new Map<string, boolean>()
@@ -126,29 +177,35 @@ async function runChecks(ids: string[]): Promise<Map<string, boolean>> {
 
 async function refreshStates(): Promise<TweakState> {
   const checks = await runChecks(TWEAKS.map((t) => t.id))
+  const previous = getStates()
   const result: TweakState = {}
-  for (const tweak of TWEAKS) result[tweak.id] = checks.get(tweak.id) ?? false
+  // Um chunk que falhou não pode transformar todos os seus tweaks em "inativos".
+  for (const tweak of TWEAKS) {
+    result[tweak.id] = checks.has(tweak.id)
+      ? checks.get(tweak.id)!
+      : (previous[tweak.id] ?? false)
+  }
   writeJson(STATES_KEY, result)
   return result
 }
 
-async function autoBackupBefore(ids: string[]): Promise<boolean> {
+async function autoBackupBefore(ids: string[], revert = false): Promise<'none' | 'ok' | 'failed'> {
   const risky = ids
     .map((id) => TWEAKS.find((t) => t.id === id))
     .filter((t): t is TweakDefinition => !!t && (t.impact === 'high' || !!t.admin))
-  if (!risky.length) return false
+  if (!risky.length) return 'none'
 
   try {
     const record = await createBackup(
-      `Auto: ${risky.map((t) => t.name).join(', ')}`.slice(0, 120),
+      `${revert ? 'Auto revert' : 'Auto'}: ${risky.map((t) => t.name).join(', ')}`.slice(0, 120),
       getStates(),
       'auto'
     )
-    mainWindow?.webContents.send('backup:created', record)
-    return true
+    mainWindow?.webContents.send('backup:created', { ...record, kind: 'auto' })
+    return 'ok'
   } catch (error) {
     log('error', 'backup', `Falha no backup automatico: ${String(error)}`)
-    return false
+    return 'failed'
   }
 }
 
@@ -194,9 +251,13 @@ function regTargets(previews: TweakPreview[]): RegTarget[] {
   return [...map.values()]
 }
 
-async function readRegValues(targets: RegTarget[]): Promise<Map<string, string | null>> {
+async function readRegValues(targets: RegTarget[]): Promise<{
+  values: Map<string, string | null>
+  failed: Set<string>
+}> {
   const values = new Map<string, string | null>()
-  if (!targets.length) return values
+  const failed = new Set<string>()
+  if (!targets.length) return { values, failed }
   const chunkSize = 20
   const chunks: RegTarget[][] = []
   for (let i = 0; i < targets.length; i += chunkSize) {
@@ -213,35 +274,51 @@ async function readRegValues(targets: RegTarget[]): Promise<Map<string, string |
         `} catch { Write-Output '__NXREG__${i}=' }`
     }).join('\n')
     const result = await runPowerShell(script, 60000)
-    if (!result.success) return
+    if (!result.success) {
+      for (const target of chunk) failed.add(target.key)
+      return
+    }
+    const seen = new Set<number>()
     for (const line of result.stdout.split(/\r?\n/)) {
       const match = /^__NXREG__(\d+)=(.*)$/.exec(line.trim())
       if (!match) continue
-      const target = chunk[Number(match[1])]
+      const index = Number(match[1])
+      seen.add(index)
+      const target = chunk[index]
       if (target) values.set(target.key, match[2] || null)
     }
+    chunk.forEach((target, i) => { if (!seen.has(i)) failed.add(target.key) })
   }))
-  return values
+  return { values, failed }
 }
 
-async function restoreRegValues(targets: RegTarget[], before: Map<string, string | null>): Promise<void> {
-  const commands = targets.slice().reverse().map((target) => {
+async function restoreRegValues(
+  targets: RegTarget[],
+  before: Map<string, string | null>,
+  failed: Set<string> = new Set()
+): Promise<string[]> {
+  const errors: string[] = []
+  const commands = targets.slice().reverse().flatMap((target) => {
+    // Leitura falhou: não sabemos se o valor existia. Nunca apague por chute.
+    if (failed.has(target.key)) return []
     const previous = before.get(target.key) ?? null
     return previous === null
       ? `reg delete "${target.path}" /v "${target.name}" /f 2>$null | Out-Null`
       : `reg add "${target.path}" /v "${target.name}" /t ${target.type} /d ${JSON.stringify(previous)} /f | Out-Null`
   })
-  if (commands.length) await runPowerShell(commands.join('\n'), 60000)
+  if (commands.length) {
+    const result = await runPowerShell(commands.join('\n'), 60000)
+    if (!result.success) errors.push(result.stderr || 'falha ao restaurar registro')
+  }
+  return errors
 }
 
-/** Comandos que desfazem um tweak durante um rollback em lote. */
-function rollbackCommands(id: string, revert: boolean): string[] {
-  const tweak = TWEAKS.find((t) => t.id === id)
-  if (!tweak) return []
-  return revert ? [...tweak.apply] : [...tweak.revert]
-}
+type ApplyOptions = TweakRunOptions & { allowNoBackup?: boolean }
 
-async function applyTweaksAsync(ids: string[], revert = false, options: TweakRunOptions = {}): Promise<TweakRunResult> {
+// Reverter sem valor original conhecido pode reativar recursos perigosos.
+const DANGEROUS_REVERT = new Set(['security-smb1', 'security-guest-account', 'disk-trim', 'system-uac'])
+
+async function applyTweaksAsync(ids: string[], revert = false, options: ApplyOptions = {}): Promise<TweakRunResult> {
   const previews = previewTweaks(ids, revert)
   const results: ExecResult[] = []
   const verifications: TweakVerification[] = []
@@ -250,6 +327,12 @@ async function applyTweaksAsync(ids: string[], revert = false, options: TweakRun
   const changedIds: string[] = []
   const dryRun = !!options.dryRun
   let rolledBack = false
+
+  const abort = (message: string, backupCreated = false): TweakRunResult => {
+    log('error', 'tweaks', `${message} Nenhuma alteração foi feita.`)
+    results.push({ success: false, stdout: '', stderr: message })
+    return { results, verifications, previews, changes, conflicts, dryRun: false, rolledBack: false, backupCreated, changedIds }
+  }
 
   if (dryRun) {
     log('info', 'tweaks', `Simulação de ${previews.length} tweak(s) — nenhuma alteração foi feita.`)
@@ -262,12 +345,25 @@ async function applyTweaksAsync(ids: string[], revert = false, options: TweakRun
   }
 
   const targets = regTargets(previews)
-  const before = targets.length ? await readRegValues(targets) : new Map<string, string | null>()
-  const backupCreated = revert ? false : await autoBackupBefore(ids)
+  const read = targets.length
+    ? await readRegValues(targets)
+    : { values: new Map<string, string | null>(), failed: new Set<string>() }
+  const before = read.values
+  if (read.failed.size) {
+    return abort(`Não foi possível ler ${read.failed.size} valor(es) de registro antes de aplicar.`)
+  }
+
+  const backupStatus = await autoBackupBefore(ids, revert)
+  if (backupStatus === 'failed' && !options.allowNoBackup) {
+    return abort('Falha ao criar o backup automático. A operação foi cancelada por segurança.')
+  }
+  const backupCreated = backupStatus === 'ok'
+  const originals = getOriginals()
   const states = getStates()
   const statesBefore = { ...states }
   const executedTargets: RegTarget[] = []
   const appliedPreviews: TweakPreview[] = []
+  const executedIndices = new Map<string, number[]>()
 
   outer: for (const preview of previews) {
     const tweak = TWEAKS.find((t) => t.id === preview.id)
@@ -275,40 +371,70 @@ async function applyTweaksAsync(ids: string[], revert = false, options: TweakRun
     log('info', 'tweaks', `${revert ? 'Revertendo' : 'Aplicando'}: ${tweak.name}`)
     let ok = true
 
-    for (const command of preview.commands) {
+    for (const [index, command] of preview.commands.entries()) {
       const match = REG_ADD_RE.exec(command)
-      const result = tweak.admin ? await runElevated(command) : await runPowerShell(command)
+      let actualCommand = command
+
+      if (revert && match) {
+        const [, path, name] = match
+        const original = originals[`${path}|${name}`]
+        if (original) {
+          actualCommand = original.value === null
+            ? `reg delete "${original.path}" /v "${original.name}" /f 2>$null | Out-Null`
+            : `reg add "${original.path}" /v "${original.name}" /t ${original.type} /d ${JSON.stringify(original.value)} /f | Out-Null`
+        } else if (DANGEROUS_REVERT.has(preview.id)) {
+          log('warn', 'tweaks', `${tweak.name}: revert ignorado — não há valor original registrado.`)
+          results.push({
+            success: false,
+            stdout: '',
+            stderr: 'Não há valor original registrado; reverter poderia reativar um recurso sensível. Aplique o tweak primeiro ou use um backup.'
+          })
+          ok = false
+          break
+        }
+      }
+
+      const indices = executedIndices.get(preview.id) ?? []
+      indices.push(index)
+      executedIndices.set(preview.id, indices)
+      const result = tweak.admin ? await runElevated(actualCommand) : await runPowerShell(actualCommand)
       results.push(result)
       if (!result.success) {
         ok = false
         log('error', 'tweaks', `${tweak.name}: ${result.stderr || 'falha ao executar'}`)
-        if (match) {
-          const [, path, name] = match
-          const target = targets.find((t) => t.path === path && t.name === name)
-          if (target) executedTargets.push(target)
-        }
-        break
       }
       if (match) {
         const [, path, name] = match
         const target = targets.find((t) => t.path === path && t.name === name)
         if (target) executedTargets.push(target)
       }
+      if (!ok) break
     }
 
     if (!ok) {
       rolledBack = true
-      const rollbackIds = new Set([...appliedPreviews.map((p) => p.id), preview.id])
+      const rollbackIds = [...appliedPreviews.map((p) => p.id), preview.id].reverse()
+      const rollbackErrors: string[] = []
       for (const id of rollbackIds) {
         const rollbackTweak = TWEAKS.find((t) => t.id === id)
-        for (const command of rollbackCommands(id, revert)) {
-          const result = rollbackTweak?.admin
+        if (!rollbackTweak) continue
+        const opposite = revert ? rollbackTweak.apply : rollbackTweak.revert
+        // Desfaz apenas comandos que realmente chegaram a ser executados.
+        for (const index of executedIndices.get(id) ?? []) {
+          const command = opposite[index]
+          if (!command) continue
+          const result = rollbackTweak.admin
             ? await runElevated(command)
             : await runPowerShell(command)
           results.push(result)
+          if (!result.success) rollbackErrors.push(result.stderr || command)
         }
       }
-      await restoreRegValues(executedTargets, before)
+      rollbackErrors.push(...await restoreRegValues(executedTargets, before, read.failed))
+      if (rollbackErrors.length) {
+        log('error', 'tweaks', `Falha(s) no rollback: ${rollbackErrors.join(' | ')}`)
+        results.push({ success: false, stdout: '', stderr: `Rollback incompleto: ${rollbackErrors.join(' | ')}` })
+      }
       for (const key of Object.keys(states)) delete states[key]
       Object.assign(states, statesBefore)
       changedIds.length = 0
@@ -321,6 +447,23 @@ async function applyTweaksAsync(ids: string[], revert = false, options: TweakRun
     changedIds.push(preview.id)
     log('success', 'tweaks', `${tweak.name}: ${revert ? 'revertido' : 'aplicado'}`)
   }
+  if (!revert && executedTargets.length) {
+    for (const target of executedTargets) {
+      originals[target.key] = {
+        path: target.path,
+        name: target.name,
+        type: target.type,
+        value: before.has(target.key) ? before.get(target.key)! : null
+      }
+    }
+    writeJson(ORIGINALS_KEY, originals)
+  }
+  if (revert && executedTargets.length) {
+    const remaining = { ...originals }
+    for (const target of executedTargets) delete remaining[target.key]
+    writeJson(ORIGINALS_KEY, remaining)
+  }
+
   writeJson(STATES_KEY, states)
   if (changedIds.length) {
     const label = changedIds
@@ -339,7 +482,7 @@ async function applyTweaksAsync(ids: string[], revert = false, options: TweakRun
         path: target.path,
         valueName: target.name,
         before: before.get(target.key) ?? null,
-        after: after.get(target.key) ?? null
+        after: after.values.get(target.key) ?? null
       })
     }
   }
@@ -349,7 +492,11 @@ async function applyTweaksAsync(ids: string[], revert = false, options: TweakRun
     for (const id of changedIds) {
       const tweak = TWEAKS.find((t) => t.id === id)
       if (!tweak) continue
-      const actual = checks.get(id) ?? false
+      if (!checks.has(id)) {
+        log('warn', 'tweaks', `Pós-verificação de ${tweak.name} indisponível (check falhou).`)
+        continue
+      }
+      const actual = checks.get(id)!
       const expected = !revert
       const item: TweakVerification = { id, name: tweak.name, expected, actual, ok: actual === expected }
       verifications.push(item)
@@ -369,10 +516,18 @@ function registerIpc(): void {
   handle('tweaks:list', () => TWEAKS)
   handle('tweaks:states', () => getStates())
   handle('tweaks:refresh', () => refreshStates())
-  handle('tweaks:preview', (ids: string[], revert?: boolean) => previewTweaks(ids, revert))
-  handle('tweaks:conflicts', (ids: string[]) => detectConflicts(ids))
-  handle('tweaks:apply', (ids: string[], options?: TweakRunOptions) => applyTweaksAsync(ids, false, options))
-  handle('tweaks:revert', (ids: string[], options?: TweakRunOptions) => applyTweaksAsync(ids, true, options))
+  handle('tweaks:preview', (ids: unknown, revert?: boolean) => previewTweaks(cleanIds(ids), revert))
+  handle('tweaks:conflicts', (ids: unknown) => detectConflicts(cleanIds(ids)))
+  handle('tweaks:apply', async (ids: unknown, options?: ApplyOptions) => {
+    const result = await applyTweaksAsync(cleanIds(ids), false, options)
+    if (result.changedIds.length) mainWindow?.webContents.send('tweaks:statesChanged', getStates())
+    return result
+  })
+  handle('tweaks:revert', async (ids: unknown, options?: ApplyOptions) => {
+    const result = await applyTweaksAsync(cleanIds(ids), true, options)
+    if (result.changedIds.length) mainWindow?.webContents.send('tweaks:statesChanged', getStates())
+    return result
+  })
 
   handle('presets:list', () => listPresets())
   handle('presets:save', (preset) => savePreset(preset))
@@ -396,13 +551,15 @@ function registerIpc(): void {
       properties: ['openFile'],
       filters: [{ name: 'JSON', extensions: ['json'] }]
     })
-    if (open.canceled || !open.filePaths.length) return { imported: 0, presets: listPresets() }
+    if (open.canceled || !open.filePaths.length) {
+      return { imported: 0, presets: listPresets(), status: 'canceled' as const }
+    }
     try {
       const incoming = parsePresetBundle(readFileSync(open.filePaths[0], 'utf8'))
-      return { imported: incoming.length, presets: mergePresets(incoming) }
+      return { imported: incoming.length, presets: mergePresets(incoming), status: 'ok' as const }
     } catch (error) {
       log('error', 'presets', `Falha ao importar: ${String(error)}`)
-      return { imported: 0, presets: listPresets() }
+      return { imported: 0, presets: listPresets(), status: 'invalid' as const }
     }
   })
   handle('presets:history', () => listHistory())
@@ -419,6 +576,7 @@ function registerIpc(): void {
   handle('system:batteryHealth', () => getBatteryHealth())
   handle('system:isAdmin', () => isAdmin())
   handle('system:isPortable', () => isPortable())
+  handle('system:version', () => app.getVersion())
   handle('system:exportDiagnostics', async () => {
     const report = await buildDiagnostics()
     const save = await dialog.showSaveDialog({
@@ -429,19 +587,42 @@ function registerIpc(): void {
         { name: 'JSON', extensions: ['json'] }
       ]
     })
-    if (save.canceled || !save.filePath) return { saved: false }
-    writeFileSync(save.filePath,
-      save.filePath.toLowerCase().endsWith('.json')
-        ? JSON.stringify(report, null, 2)
-        : formatDiagnostics(report), 'utf8')
-    log('success', 'system', `Diagnóstico exportado: ${save.filePath}`)
-    return { saved: true, path: save.filePath }
+    if (save.canceled || !save.filePath) return { ok: false, saved: false }
+    try {
+      writeFileSync(save.filePath,
+        save.filePath.toLowerCase().endsWith('.json')
+          ? JSON.stringify(report, null, 2)
+          : formatDiagnostics(report), 'utf8')
+      log('success', 'system', `Diagnóstico exportado: ${save.filePath}`)
+      return { ok: true, saved: true, path: save.filePath }
+    } catch (error) {
+      log('error', 'system', `Falha ao exportar diagnóstico: ${String(error)}`)
+      return { ok: false, saved: false, error: String(error) }
+    }
   })
   handle('system:openLogs', async () => {
     const p = logPath()
-    if (existsSync(p)) await shell.openPath(p)
+    if (!existsSync(p)) return { ok: false, error: 'Arquivo de log ainda não existe.' }
+    const error = await shell.openPath(p)
+    return error ? { ok: false, path: p, error } : { ok: true, path: p }
   })
   handle('system:readLog', (limit: number) => readLog(limit) as LogEntry[])
+
+  handle('update:check', async () => {
+    emitUpdateStatus({ status: 'checking' })
+    try {
+      const info = await checkForUpdate()
+      emitUpdateStatus({ status: 'done', version: info?.version })
+      return info
+    } catch (error) {
+      emitUpdateStatus({ status: 'error', message: String(error) })
+      throw error
+    }
+  })
+  handle('update:install', async () => {
+    await autoUpdate(true)
+    return true
+  })
 
   handle('debloat:list', (allUsers?: boolean): Promise<UwpPackage[]> => listPackages(!!allUsers))
   handle('debloat:remove', (names: string[], allUsers?: boolean) => removePackages(names, !!allUsers))
@@ -492,16 +673,21 @@ function registerIpc(): void {
 
   handle('backup:create', async (name: string) => {
     const record = await createBackup(name, getStates(), 'manual')
-    mainWindow?.webContents.send('backup:created', record)
+    mainWindow?.webContents.send('backup:created', { ...record, kind: 'manual' })
     return record
   })
   handle('backup:list', (): BackupRecord[] => listBackups())
-  handle('backup:restore', (id: string) => restoreBackup(id))
+  handle('backup:restore', async (id: string) => {
+    const result = await restoreBackup(id)
+    mainWindow?.webContents.send('tweaks:statesChanged', getStates())
+    return result
+  })
   handle('backup:verify', (id: string) => verifyBackup(id))
   handle('backup:remove', (id: string): BackupRecord[] => removeBackup(id))
 
   handle('settings:get', () => getSettings())
-  handle('settings:set', async (patch: Partial<AppSettings>) => {
+  handle('settings:set', async (rawPatch: unknown) => {
+    const patch = sanitizeSettingsPatch(rawPatch)
     const previous = getSettings()
     const next = saveSettings({ ...previous, ...patch })
     if (patch.runAtStartup !== undefined && patch.runAtStartup !== previous.runAtStartup) {
@@ -622,24 +808,29 @@ async function notifyUpdate(message: string, detail: string, kind: 'info' | 'err
   else await dialog.showMessageBox(options)
 }
 
-/** Baixa e abre o instalador da versão mais nova, sem pedir permissão. */
+/** Baixa e instala a versão mais nova, sem pedir permissão. */
 async function autoUpdate(manual = false): Promise<void> {
   if (updateBusy) return
   updateBusy = true
+  emitUpdateStatus({ status: 'checking' })
   try {
     const info = await checkForUpdate()
-    if (!info) return
-    if (!manual && lastNotifiedVersion === info.version) return
+    if (!info) {
+      emitUpdateStatus({ status: 'done' })
+      return
+    }
+    // Marca antes de tentar: um erro não pode reabrir o aviso a cada 10 minutos.
+    if (!manual && (lastNotifiedVersion === info.version || notifiedErrorVersions.has(info.version))) return
+    if (!manual) notifiedErrorVersions.add(info.version)
 
     log('info', 'updates', `Versão ${info.version} encontrada; atualizando automaticamente.`)
-    if (tray) {
-      tray.displayBalloon({
-        title: 'Nexus Optimizer — atualização automática',
-        content: `Versão ${info.version} sendo baixada e instalada.`
-      })
-    }
+    tray?.displayBalloon({
+      title: 'Nexus Optimizer — atualização automática',
+      content: `Versão ${info.version} sendo baixada e instalada.`
+    })
 
     try {
+      emitUpdateStatus({ status: 'downloading', version: info.version })
       const installer = await downloadUpdate(info)
       lastNotifiedVersion = info.version
 
@@ -648,8 +839,11 @@ async function autoUpdate(manual = false): Promise<void> {
           title: 'Nexus Optimizer — atualização automática',
           content: `Versão ${info.version} baixada. O app será reiniciado para concluir a instalação.`
         })
+        emitUpdateStatus({ status: 'installing', version: info.version })
         await new Promise((resolve) => setTimeout(resolve, 1500))
-        applyUpdateAndRestart(installer, info.version)
+        const launched = await applyUpdateAndRestart(installer, info.version)
+        if (!launched) throw new Error('Não foi possível iniciar o atualizador em segundo plano.')
+        emitUpdateStatus({ status: 'done', version: info.version })
         flushLog()
         app.exit(0)
         return
@@ -658,14 +852,16 @@ async function autoUpdate(manual = false): Promise<void> {
       const failure = await shell.openPath(installer)
       if (failure) throw new Error(failure)
       log('success', 'updates', `Instalador da versão ${info.version} aberto automaticamente.`)
+      emitUpdateStatus({ status: 'done', version: info.version })
       await notifyUpdate(
         `Nexus Optimizer ${info.version} pronto para instalar`,
         'O instalador foi aberto automaticamente. Conclua a instalação na janela do Windows que apareceu.'
       )
     } catch (error) {
       log('error', 'updates', `Falha na atualização automática: ${String(error)}`)
+      emitUpdateStatus({ status: 'error', version: info.version, message: String(error) })
       await notifyUpdate(
-        'Não foi possível abrir o instalador',
+        'Não foi possível atualizar automaticamente',
         `${String(error)}\n\nA página de releases do projeto será aberta.`,
         'error'
       )
@@ -673,14 +869,41 @@ async function autoUpdate(manual = false): Promise<void> {
     }
   } catch (error) {
     log('error', 'updates', `Falha ao verificar atualização: ${String(error)}`)
-    await notifyUpdate(
-      'Não foi possível verificar atualizações',
-      `${String(error)}\n\nTente novamente pelo menu "Atualizar agora".`,
-      'error'
-    )
+    emitUpdateStatus({ status: 'error', message: String(error) })
+    if (!checkErrorNotified) {
+      checkErrorNotified = true
+      await notifyUpdate(
+        'Não foi possível verificar atualizações',
+        `${String(error)}\n\nTente novamente pelo menu "Atualizar agora".`,
+        'error'
+      )
+    }
   } finally {
     updateBusy = false
   }
+}
+
+/** Mostra uma única vez o resultado de uma atualização que terminou com o app fechado. */
+function notifyLastUpdateResult(): void {
+  if (lastUpdateFailureNotified) return
+  lastUpdateFailureNotified = true
+  const result = readUpdateResult()
+  if (!result) return
+  if (result.ok) {
+    writeUpdateResult({ ok: true, version: result.version, at: new Date().toISOString() })
+    return
+  }
+  log('error', 'updates', `Atualização ${result.version} falhou: ${result.error || 'erro desconhecido'}`)
+  // Evita retry automático da mesma versão; o botão manual continua disponível.
+  lastNotifiedVersion = result.version
+  notifiedErrorVersions.add(result.version)
+  writeUpdateResult({ ok: true, version: result.version, at: new Date().toISOString() })
+  emitUpdateStatus({ status: 'error', version: result.version, message: result.error })
+  void notifyUpdate(
+    'A atualização anterior não foi concluída',
+    `${result.error || 'Erro desconhecido'}\n\nUse "Atualizar agora" no menu da bandeja para tentar novamente.`,
+    'error'
+  )
 }
 
 function sendOverlay(data: { visible: boolean; profileId?: string }): void {
@@ -774,8 +997,8 @@ function createWindow(): void {
     icon: appIcon(),
     width: 1280,
     height: 820,
-    minWidth: 980,
-    minHeight: 640,
+    minWidth: 720,
+    minHeight: 600,
     show: false,
     frame: false,
     backgroundColor: '#0d1117',
@@ -817,6 +1040,7 @@ app.whenReady().then(() => {
   app.setLoginItemSettings({ openAtLogin: getSettings().runAtStartup })
   createWindow()
   createTray()
+  notifyLastUpdateResult()
   if (getSettings().gameOverlay) createOverlay()
   startTemperatureAlerts()
   log('info', 'app', `Nexus Optimizer iniciado (admin: ${isAdmin()}, portátil: ${isPortable()})`)
@@ -828,7 +1052,8 @@ app.whenReady().then(() => {
   updateTimer = setInterval(() => { void autoUpdate() }, UPDATE_CHECK_INTERVAL_MS)
 
   app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow()
+    if (!mainWindow || mainWindow.isDestroyed()) createWindow()
+    else mainWindow.show()
   })
 })
 

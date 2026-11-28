@@ -6,8 +6,31 @@ type Pair = { apply: string[]; revert: string[]; check: string }
 const add = (path: string, name: string, type: 'REG_DWORD' | 'REG_SZ' | 'REG_QWORD', value: string | number) =>
   `reg add "${path}" /v "${name}" /t ${type} /d ${value} /f | Out-Null`
 
+const psQuote = (value: string) => `'${value.replace(/'/g, "''")}'`
+
+/** Compara o valor lido do registro por igualdade exata (DWORD por inteiro, demais tipos por texto). */
 const check = (path: string, name: string, expected: string) =>
-  `$i = (reg query "${path}" /v "${name}" 2>$null | Out-String); if ($i -match '${expected}') { '1' } else { '0' }`
+  `try {
+    \$out = (reg query ${psQuote(path)} /v ${psQuote(name)} 2>\$null | Out-String)
+    \$rx = '^\\s*' + [regex]::Escape(${psQuote(name)}) + '\\s+(REG_[A-Z0-9_]+)\\s+(.+?)\\s*\$'
+    \$type = ''
+    \$raw = ''
+    foreach (\$ln in (\$out -split '\\r?\\n')) {
+      if (\$ln -match \$rx) { \$type = \$matches[1]; \$raw = \$matches[2].Trim() }
+    }
+    \$exp = ${psQuote(expected)}
+    \$ok = \$false
+    if (\$type -eq 'REG_DWORD' -or \$type -eq 'REG_QWORD') {
+      \$want = \$exp
+      if (\$want -match '^0[xX][0-9a-fA-F]+\$') { \$want = [Convert]::ToInt64(\$want.Substring(2), 16) }
+      elseif (\$want -match '^[0-9]+\$') { \$want = [Convert]::ToInt64(\$want, 10) }
+      \$have = \$raw
+      if (\$have -match '^0[xX][0-9a-fA-F]+\$') { \$have = [Convert]::ToInt64(\$have.Substring(2), 16) }
+      elseif (\$have -match '^[0-9]+\$') { \$have = [Convert]::ToInt64(\$have, 10) }
+      if ((\$want -is [long]) -and (\$have -is [long]) -and \$have -eq \$want) { \$ok = \$true }
+    } elseif (\$raw -ceq \$exp) { \$ok = \$true }
+    if (\$ok) { '1' } else { '0' }
+  } catch { '0' }`
 
 const powershellCheck = (expression: string) =>
   `try { if (${expression}) { '1' } else { '0' } } catch { '0' }`
@@ -238,8 +261,8 @@ export const EXTRA_TWEAKS: TweakDefinition[] = [
   },
   {
     id: 'visual-aero-peek',
-    name: 'Aero Peek',
-    description: 'Permite visualizar a área de trabalho ao passar o mouse sobre o botão Show Desktop.',
+    name: 'Desativar Aero Peek',
+    description: 'Desativa a prévia da área de trabalho ao passar o mouse sobre o botão Show Desktop.',
     category: 'visual', impact: 'low',
     ...dword(DWM, 'EnableAeroPeek', 0, 1)
   },

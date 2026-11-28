@@ -118,6 +118,7 @@ export interface BackupRecord {
   createdAt: string
   files: string[]
   tweakState: TweakState
+  /** Tamanho total dos arquivos exportados, em bytes. */
   size: number
   /** Backups criados automaticamente antes de tweaks com impacto alto. */
   kind?: 'manual' | 'auto'
@@ -191,6 +192,12 @@ export interface PresetBundle {
   presets: Preset[]
 }
 
+export interface PresetImportResult {
+  imported: number
+  presets: Preset[]
+  status: 'canceled' | 'invalid' | 'ok'
+}
+
 export interface TweakHistoryEntry {
   id: string
   at: string
@@ -250,6 +257,39 @@ export interface AppSettings {
   tempAlertC: number
 }
 
+export interface UpdateInfo {
+  version: string
+  assetName: string
+  downloadUrl: string
+  releaseUrl: string
+  notes?: string
+  digest?: string
+}
+
+export type UpdateStatusValue = 'checking' | 'downloading' | 'installing' | 'done' | 'error'
+
+export interface UpdateStatus {
+  status: UpdateStatusValue
+  version?: string
+  message?: string
+}
+
+export interface LogsOpenResult {
+  ok: boolean
+  path?: string
+  error?: string
+}
+
+export interface DiagnosticsExportResult {
+  ok: boolean
+  saved: boolean
+  path?: string
+  error?: string
+}
+
+/** Payload do evento `backup:created`: o record sempre traz o tipo de backup. */
+export type BackupCreatedRecord = BackupRecord & { kind: 'auto' | 'manual' }
+
 export interface GameProfile {
   id: string
   name: string
@@ -281,21 +321,22 @@ export interface Api {
     remove(id: string): Promise<Preset[]>
     toggleFavorite(id: string): Promise<Preset[]>
     export(): Promise<{ saved: boolean; count: number }>
-    import(): Promise<{ imported: number; presets: Preset[] }>
+    import(): Promise<PresetImportResult>
     history(): Promise<TweakHistoryEntry[]>
     undo(id: string): Promise<{ ok: boolean; history: TweakHistoryEntry[] }>
     clearHistory(): Promise<TweakHistoryEntry[]>
   }
   system: {
+    version(): Promise<string>
     info(): Promise<HardwareInfo>
     sensors(): Promise<SensorInfo>
     diskHealth(): Promise<DiskHealth[]>
     batteryHealth(): Promise<BatteryHealth>
     isAdmin(): Promise<boolean>
     isPortable(): Promise<boolean>
-    openLogs(): Promise<void>
+    openLogs(): Promise<LogsOpenResult>
     readLog(): Promise<LogEntry[]>
-    exportDiagnostics(): Promise<{ saved: boolean; path?: string }>
+    exportDiagnostics(): Promise<DiagnosticsExportResult>
   }
   debloat: {
     listPackages(allUsers?: boolean): Promise<UwpPackage[]>
@@ -333,9 +374,15 @@ export interface Api {
     maximize(): Promise<void>
     close(): Promise<void>
   }
+  update: {
+    check(): Promise<UpdateInfo | null>
+    install(): Promise<boolean>
+  }
   onLog(callback: (entry: LogEntry) => void): () => void
   onSettings(callback: (settings: AppSettings) => void): () => void
-  onBackupCreated(callback: (record: BackupRecord) => void): () => void
+  onBackupCreated(callback: (record: BackupCreatedRecord) => void): () => void
+  onTweaksStatesChanged(callback: (states: TweakState) => void): () => void
+  onUpdateStatus(callback: (status: UpdateStatus) => void): () => void
   onGameState(callback: (event: { profileId: string; active: boolean }) => void): () => void
   onOverlay(callback: (data: { visible: boolean; profileId?: string; fps?: number }) => void): () => void
 }

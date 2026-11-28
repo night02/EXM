@@ -16,14 +16,25 @@ jobs:
       - name: Baixar repositorio
         uses: actions/checkout@v4
 
-      - name: Publicar release com o instalador
+      - name: Resolver instalador da tag
+        id: installer
+        shell: bash
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          installer="dist/Nexus Optimizer Setup ${version}.exe"
+          if [ ! -f "$installer" ]; then
+            echo "Instalador da tag nao encontrado: $installer" >&2
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "path=$installer" >> "$GITHUB_OUTPUT"
+
+      - name: Publicar release com o instalador da tag
         uses: softprops/action-gh-release@v2
         with:
-          name: Nexus Optimizer ${{ github.ref_name }}
+          name: Nexus Optimizer ${{ steps.installer.outputs.version }}
           body: |
             Instalador Windows (NSIS) anexado a esta release.
-            Tambem disponivel em `dist/` no repositorio.
-          files: |
-            dist/*.exe
+          files: ${{ steps.installer.outputs.path }}
           fail_on_unmatched_files: true
           generate_release_notes: true

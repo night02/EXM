@@ -202,7 +202,13 @@ export async function create(
   return record
 }
 
-/** Monta todos os comandos que precisam de elevacao em um unico script. */
+/**
+ * Monta todos os comandos que precisam de elevacao em um unico script.
+ *
+ * LIMITACAO: `reg import` reaplica os valores presentes no arquivo .reg, mas nao
+ * apaga chaves/valores criados DEPOIS do backup. Uma restauracao pode deixar
+ * residuos de alteracoes posteriores; isso e avisado no log de restore().
+ */
 function elevatedRestoreCommands(record: BackupRecord): string[] {
   const commands: string[] = []
   const system = record.system
@@ -261,7 +267,15 @@ export async function restore(id: string): Promise<ExecResult[]> {
   if (existsSync(stateFile)) {
     writeJson('tweak-states', JSON.parse(readFileSync(stateFile, 'utf8')) as TweakState)
   }
-  log('success', 'backup', `Backup restaurado: ${record.name}`)
+
+  const failed = results.filter((result) => !result.success)
+  if (results.length > 0 && failed.length === 0) {
+    log('success', 'backup', `Backup restaurado: ${record.name}`)
+  } else {
+    const detail = failed.map((result) => result.stderr || 'falha ao executar').join('; ')
+    log('error', 'backup', `Falha ao restaurar backup ${record.name}: ${detail || 'nenhum comando de restauracao executado.'}`)
+  }
+  log('warn', 'backup', `Aviso: reg import nao apaga valores/chaves criados depois do backup de ${record.name}; alteracoes posteriores podem permanecer apos a restauracao.`)
   return results
 }
 
