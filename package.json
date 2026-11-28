@@ -1,7 +1,7 @@
 {
   "name": "nexus-optimizer",
   "productName": "Nexus Optimizer",
-  "version": "0.5.6",
+  "version": "0.5.7",
   "private": true,
   "description": "PC optimization toolkit with local-only operation",
   "author": "Nexus Optimizer",
