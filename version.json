@@ -1,5 +1,5 @@
 {
-  "version": "0.5.4",
-  "setup": "dist/Nexus Optimizer Setup 0.5.4.exe",
-  "notes": "Versão 0.5.4: inicialização e consumo de CPU/RAM otimizados (checks em lote, caches de hardware/SMART/bateria e watchdog filtrado)."
+  "version": "0.5.5",
+  "setup": "dist/Nexus Optimizer Setup 0.5.5.exe",
+  "notes": "Versão 0.5.5: atualização com novas tentativas em caso de falha de rede, além das otimizações de inicialização e CPU/RAM da 0.5.4."
 }

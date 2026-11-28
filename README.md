@@ -6,7 +6,7 @@ Funciona **localmente**: sem login, sem analytics, sem telemetria e sem hardware
 
 ## Status
 
-`v0.5.4` — **105 tweaks**, presets e histórico com undo, rollback automático, verificação de backup, monitoramento SMART/bateria, watchdog persistente opt-in, overlay de jogo, debloat para todos os usuários, modo portátil, **atualização automática visível**, interface reformulada e **inicialização/CPU/RAM otimizados** (checks em lote, caches de hardware/SMART/bateria, watchdog filtrado e overlay inativo quando invisível).
+`v0.5.5` — **105 tweaks**, presets e histórico com undo, rollback automático, verificação de backup, monitoramento SMART/bateria, watchdog persistente opt-in, overlay de jogo, debloat para todos os usuários, modo portátil, **atualização automática visível e com repetição em falhas de rede**, interface reformulada e **inicialização/CPU/RAM otimizados** (checks em lote, caches de hardware/SMART/bateria, watchdog filtrado e overlay inativo quando invisível).
 
 | Módulo | O que faz |
 | --- | --- |
@@ -41,8 +41,8 @@ npm run dist
 ```
 
 Saídas em `dist\`:
-- `Nexus Optimizer 0.5.4.exe` — portátil, sem instalação.
-- `Nexus Optimizer Setup 0.5.4.exe` — instalador NSIS com atalhos e escolha de diretório.
+- `Nexus Optimizer 0.5.5.exe` — portátil, sem instalação.
+- `Nexus Optimizer Setup 0.5.5.exe` — instalador NSIS com atalhos e escolha de diretório.
 
 **Modo portátil real:** crie um arquivo vazio `portable-mode.json` na mesma pasta do executável. Configurações, backups e logs passam a ficar em `Nexus Optimizer Data\` ao lado do `.exe`, sem tocar em `%APPDATA%`.
 
@@ -56,8 +56,8 @@ Saídas em `dist\`:
 4. Crie e envie a tag correspondente:
 
 ```powershell
-git tag v0.5.4
-git push origin v0.5.4
+git tag v0.5.5
+git push origin v0.5.5
 ```
 
 O workflow `.github\workflows\release.yml` cria automaticamente a Release no GitHub e anexa `dist\Nexus Optimizer Setup <versão>.exe`. É essa Release que o app consulta primeiro para avisar/atualizar; o `version.json` continua como fallback.

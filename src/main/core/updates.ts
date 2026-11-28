@@ -146,16 +146,33 @@ async function readManifest(): Promise<UpdateInfo | null> {
   }
 }
 
+/** Tenta novamente em caso de queda TLS comum em redes caseiras. */
+async function retry<T>(fn: () => Promise<T>, attempts = 3): Promise<T> {
+  let last: unknown
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    try {
+      return await fn()
+    } catch (error) {
+      last = error
+      if (attempt < attempts) {
+        log('warn', 'updates', `Tentativa ${attempt} falhou; repetindo: ${String(error)}`)
+        await new Promise((resolve) => setTimeout(resolve, 1000 * attempt))
+      }
+    }
+  }
+  throw last
+}
+
 /** Consulta releases e, em seguida, o manifest versionado. Nada e enviado. */
 export async function checkForUpdate(): Promise<UpdateInfo | null> {
   try {
-    const info = await readRelease()
+    const info = await retry(() => readRelease(), 2)
     if (info) return info
   } catch (error) {
     log('warn', 'updates', `Falha ao consultar Releases: ${String(error)}`)
   }
   try {
-    const info = await readManifest()
+    const info = await retry(() => readManifest(), 2)
     if (info) return info
   } catch (error) {
     log('warn', 'updates', `Falha ao consultar version.json: ${String(error)}`)
@@ -166,8 +183,10 @@ export async function checkForUpdate(): Promise<UpdateInfo | null> {
 /** Baixa o instalador para a pasta temporaria do Windows. */
 export async function downloadUpdate(info: UpdateInfo): Promise<string> {
   const destination = join(app.getPath('temp'), `Nexus Optimizer Setup ${info.version}.exe`)
-  const response = await httpsRequest(info.downloadUrl, { timeoutMs: 30000 })
-  await pipeline(response, createWriteStream(destination))
+  await retry(async () => {
+    const response = await httpsRequest(info.downloadUrl, { timeoutMs: 60000 })
+    await pipeline(response, createWriteStream(destination))
+  })
   log('success', 'updates', `Instalador baixado: ${destination}`)
   return destination
 }

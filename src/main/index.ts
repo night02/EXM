@@ -657,6 +657,13 @@ async function autoUpdate(manual = false): Promise<void> {
       )
       await shell.openExternal(info.releaseUrl)
     }
+  } catch (error) {
+    log('error', 'updates', `Falha ao verificar atualização: ${String(error)}`)
+    await notifyUpdate(
+      'Não foi possível verificar atualizações',
+      `${String(error)}\n\nTente novamente pelo menu "Atualizar agora".`,
+      'error'
+    )
   } finally {
     updateBusy = false
   }
