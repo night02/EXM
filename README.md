@@ -6,12 +6,14 @@ Funciona **localmente**: sem login, sem analytics, sem telemetria e sem hardware
 
 ## Status
 
-`v0.5.7` — **105 tweaks**, presets e histórico com undo, rollback automático, verificação de backup, monitoramento SMART/bateria, watchdog persistente opt-in, overlay de jogo, debloat para todos os usuários, modo portátil, **atualização automática que instala em silêncio e reinicia o app sozinha**, interface reformulada e **inicialização/CPU/RAM otimizados** (checks em lote, caches de hardware/SMART/bateria, watchdog filtrado e overlay inativo quando invisível).
+`v0.5.8` — **111 tweaks**, presets e histórico com undo, rollback automático, verificação de backup, monitoramento SMART/bateria, watchdog persistente opt-in, overlay de jogo, debloat para todos os usuários, modo portátil, **atualização automática que instala em silêncio e reinicia o app sozinha**, interface reformulada e **inicialização/CPU/RAM otimizados** (checks em lote, caches de hardware/SMART/bateria, watchdog filtrado e overlay inativo quando invisível).
+
+Os seis ajustes adicionados nesta versão são equivalentes locais de efeitos encontrados em outros otimizadores: habilitar pontos de restauração, resolução global de timer e desativação de EEE, Green Ethernet, moderação de interrupções e Wake-on-LAN em todas as placas de rede. Nenhum script, nome ou asset externo foi copiado.
 
 | Módulo | O que faz |
 | --- | --- |
 | Visão geral | CPU, GPU, RAM, discos, adaptadores de rede, temperaturas, atualização a cada 15 s |
-| Tweaks | **105 ajustes** em 11 categorias; estado real, filtros, **simulação (dry-run)**, **pós-verificação**, **diff antes/depois**, detecção de conflitos e **rollback** em falha parcial |
+| Tweaks | **111 ajustes** em 11 categorias; estado real, filtros, **simulação (dry-run)**, **pós-verificação**, **diff antes/depois**, detecção de conflitos e **rollback** em falha parcial |
 | Presets | 5 perfis nativos (Desempenho, Privacidade, Jogos, Equilibrado, Mínimo), presets personalizados, favoritos, export/import e **histórico com desfazer em um clique** |
 | Limpeza | Remove pacotes UWP (usuário atual **ou todos os usuários**) com lista de proteção editável e manifesto local para **tentar restaurar**; limpa temporários e DNS |
 | Game Mode | Perfis por executável **ou título da janela**, watchdog aplica/reverte automaticamente, **modo persistente opt-in**, overlay de FPS/temperatura e export/import de perfis |
@@ -41,8 +43,8 @@ npm run dist
 ```
 
 Saídas em `dist\`:
-- `Nexus Optimizer 0.5.7.exe` — portátil, sem instalação.
-- `Nexus Optimizer Setup 0.5.7.exe` — instalador NSIS com atalhos e escolha de diretório.
+- `Nexus Optimizer 0.5.8.exe` — portátil, sem instalação.
+- `Nexus Optimizer Setup 0.5.8.exe` — instalador NSIS com atalhos e escolha de diretório.
 
 **Modo portátil real:** crie um arquivo vazio `portable-mode.json` na mesma pasta do executável. Configurações, backups e logs passam a ficar em `Nexus Optimizer Data\` ao lado do `.exe`, sem tocar em `%APPDATA%`.
 
@@ -56,8 +58,8 @@ Saídas em `dist\`:
 4. Crie e envie a tag correspondente:
 
 ```powershell
-git tag v0.5.7
-git push origin v0.5.7
+git tag v0.5.8
+git push origin v0.5.8
 ```
 
 O workflow `.github\workflows\release.yml` cria automaticamente a Release no GitHub e anexa `dist\Nexus Optimizer Setup <versão>.exe`. É essa Release que o app consulta primeiro para avisar/atualizar; o `version.json` continua como fallback.

@@ -19,7 +19,8 @@ const RULES: Rule[] = [
   { a: 'game-toast-notifications', b: 'svc-wpn', reason: 'Ambos desativam notificações por caminhos diferentes.' },
   { a: 'security-defender-realtime', b: 'security-core-isolation', reason: 'Desativar proteção em tempo real reduz a eficácia da integridade de memória.' },
   { a: 'security-vbs', b: 'security-core-isolation', reason: 'Integridade de memória depende do VBS habilitado.' },
-  { a: 'security-firewall', b: 'security-rdp', reason: 'Abrir RDP com o firewall desativado expõe o PC à rede.' }
+  { a: 'security-firewall', b: 'security-rdp', reason: 'Abrir RDP com o firewall desativado expõe o PC à rede.' },
+  { a: 'system-restore', b: 'restore-points-enable', reason: 'Um desativa e o outro habilita os pontos de restauração.' }
 ]
 
 export function detectConflicts(ids: string[]): TweakConflict[] {

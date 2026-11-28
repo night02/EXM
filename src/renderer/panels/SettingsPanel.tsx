@@ -190,7 +190,7 @@ export default function SettingsPanel({ settings, updateSettings, logs, notify }
 
       <section className="panel about-card">
         <div>
-          <h2>Nexus Optimizer v0.5.7</h2>
+          <h2>Nexus Optimizer v0.5.8</h2>
           <p>Reimplementação local de utilitários de otimização para Windows. Sem login, sem backend, sem telemetria e sem assinatura. A única conexão é a consulta de versão no GitHub.</p>
         </div>
         <span className="badge on">Sem telemetria</span>

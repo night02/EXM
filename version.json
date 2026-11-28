@@ -1,5 +1,5 @@
 {
-  "version": "0.5.7",
-  "setup": "dist/Nexus Optimizer Setup 0.5.7.exe",
-  "notes": "Versão 0.5.7: atualização automática instala em silêncio via Agendador de Tarefas e reinicia o app sozinha, além das otimizações de inicialização e CPU/RAM e das novas tentativas em falhas de rede."
+  "version": "0.5.8",
+  "setup": "dist/Nexus Optimizer Setup 0.5.8.exe",
+  "notes": "Versão 0.5.8: seis ajustes equivalentes implementados localmente (pontos de restauração, resolução de timer e quatro opções de placa de rede), além da atualização automática silenciosa com reinício, das otimizações de inicialização/CPU/RAM e das novas tentativas em falhas de rede."
 }

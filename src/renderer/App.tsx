@@ -117,7 +117,7 @@ export default function App() {
         <div className="brand">
           <span className="brand-mark"><Cpu size={18} strokeWidth={2.4} /></span>
           <span className="brand-name">NEXUS <b>OPTIMIZER</b></span>
-          <span className="brand-version">v0.5.7</span>
+          <span className="brand-version">v0.5.8</span>
         </div>
         <div className="titlebar-drag" />
         <div className="window-controls">
@@ -160,7 +160,7 @@ export default function App() {
             </div>
             <div className="heading-status">
               <span className="status-chip ok"><CheckCircle2 size={13} /> Sem telemetria</span>
-              <span className="status-chip"><Cpu size={13} /> 105 tweaks</span>
+              <span className="status-chip"><Cpu size={13} /> 111 tweaks</span>
             </div>
           </div>
 

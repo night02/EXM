@@ -1,5 +1,6 @@
 import type { TweakDefinition } from '../../../shared/types'
 import { EXTRA_TWEAKS } from './tweaks-extra'
+import { EQUIVALENT_TWEAKS } from './tweaks-equivalents'
 
 const add = (path: string, name: string, type: 'REG_DWORD' | 'REG_SZ' | 'REG_QWORD', value: string | number) =>
   `reg add "${path}" /v "${name}" /t ${type} /d ${value} /f | Out-Null`
@@ -314,4 +315,4 @@ const BASE_TWEAKS: TweakDefinition[] = [
   }
 ]
 
-export const TWEAKS: TweakDefinition[] = [...BASE_TWEAKS, ...EXTRA_TWEAKS]
+export const TWEAKS: TweakDefinition[] = [...BASE_TWEAKS, ...EXTRA_TWEAKS, ...EQUIVALENT_TWEAKS]
