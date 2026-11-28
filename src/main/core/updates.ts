@@ -23,7 +23,10 @@ const ALLOWED_HOSTS = new Set([
   'api.github.com',
   'github.com',
   'objects.githubusercontent.com',
-  'raw.githubusercontent.com'
+  'raw.githubusercontent.com',
+  // Destino real dos assets de release (redirect de github.com).
+  'release-assets.githubusercontent.com',
+  'github-releases.githubusercontent.com'
 ])
 
 export interface UpdateInfo {

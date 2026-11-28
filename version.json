@@ -1,5 +1,5 @@
 {
-  "version": "0.5.9",
-  "setup": "dist/Nexus Optimizer Setup 0.5.9.exe",
-  "notes": "Versão 0.5.9: atualização com validação de asset/hash e falha sem fechar o app, rollback e revert com valores originais, estados preservados em falhas de check, confirmações e feedback na interface, além das correções dos tweaks LSO, Aero Peek, UAC e plano de energia."
+  "version": "0.5.10",
+  "setup": "dist/Nexus Optimizer Setup 0.5.10.exe",
+  "notes": "Versão 0.5.10: corrige a validação de download da 0.5.9, que rejeitava o redirect real dos assets do GitHub (`release-assets.githubusercontent.com`), e faz `Atualizar agora` informar corretamente quando o instalador não pôde ser iniciado."
 }

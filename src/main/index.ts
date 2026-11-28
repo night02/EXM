@@ -619,10 +619,7 @@ function registerIpc(): void {
       throw error
     }
   })
-  handle('update:install', async () => {
-    await autoUpdate(true)
-    return true
-  })
+  handle('update:install', async () => autoUpdate(true))
 
   handle('debloat:list', (allUsers?: boolean): Promise<UwpPackage[]> => listPackages(!!allUsers))
   handle('debloat:remove', (names: string[], allUsers?: boolean) => removePackages(names, !!allUsers))
@@ -809,18 +806,18 @@ async function notifyUpdate(message: string, detail: string, kind: 'info' | 'err
 }
 
 /** Baixa e instala a versão mais nova, sem pedir permissão. */
-async function autoUpdate(manual = false): Promise<void> {
-  if (updateBusy) return
+async function autoUpdate(manual = false): Promise<boolean> {
+  if (updateBusy) return false
   updateBusy = true
   emitUpdateStatus({ status: 'checking' })
   try {
     const info = await checkForUpdate()
     if (!info) {
       emitUpdateStatus({ status: 'done' })
-      return
+      return false
     }
     // Marca antes de tentar: um erro não pode reabrir o aviso a cada 10 minutos.
-    if (!manual && (lastNotifiedVersion === info.version || notifiedErrorVersions.has(info.version))) return
+    if (!manual && (lastNotifiedVersion === info.version || notifiedErrorVersions.has(info.version))) return false
     if (!manual) notifiedErrorVersions.add(info.version)
 
     log('info', 'updates', `Versão ${info.version} encontrada; atualizando automaticamente.`)
@@ -846,7 +843,7 @@ async function autoUpdate(manual = false): Promise<void> {
         emitUpdateStatus({ status: 'done', version: info.version })
         flushLog()
         app.exit(0)
-        return
+        return true
       }
 
       const failure = await shell.openPath(installer)
@@ -857,6 +854,7 @@ async function autoUpdate(manual = false): Promise<void> {
         `Nexus Optimizer ${info.version} pronto para instalar`,
         'O instalador foi aberto automaticamente. Conclua a instalação na janela do Windows que apareceu.'
       )
+      return true
     } catch (error) {
       log('error', 'updates', `Falha na atualização automática: ${String(error)}`)
       emitUpdateStatus({ status: 'error', version: info.version, message: String(error) })
@@ -881,6 +879,7 @@ async function autoUpdate(manual = false): Promise<void> {
   } finally {
     updateBusy = false
   }
+  return false
 }
 
 /** Mostra uma única vez o resultado de uma atualização que terminou com o app fechado. */
