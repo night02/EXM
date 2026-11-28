@@ -12,7 +12,8 @@ function externalDir(): string {
 
 /** Modo portatil: arquivo portable-mode.json vazio ao lado do executavel. */
 export function isPortable(): boolean {
-  return existsSync(join(externalDir(), 'portable-mode.json')) ||
+  return !!process.env['PORTABLE_EXECUTABLE_DIR'] ||
+    existsSync(join(externalDir(), 'portable-mode.json')) ||
     existsSync(join(dirname(app.getPath('exe')), 'portable-mode.json'))
 }
 

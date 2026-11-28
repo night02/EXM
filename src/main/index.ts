@@ -48,6 +48,7 @@ import {
 import { getDiskHealth, getBatteryHealth, buildDiagnostics, formatDiagnostics } from './core/monitoring'
 import { isPortable } from './core/paths'
 import { checkForUpdate, downloadUpdate } from './core/updates'
+import { applyUpdateAndRestart } from './core/installer'
 
 const SETTINGS_KEY = 'settings'
 const STATES_KEY = 'tweak-states'
@@ -640,9 +641,22 @@ async function autoUpdate(manual = false): Promise<void> {
 
     try {
       const installer = await downloadUpdate(info)
+      lastNotifiedVersion = info.version
+
+      if (app.isPackaged && !isPortable()) {
+        tray?.displayBalloon({
+          title: 'Nexus Optimizer — atualização automática',
+          content: `Versão ${info.version} baixada. O app será reiniciado para concluir a instalação.`
+        })
+        await new Promise((resolve) => setTimeout(resolve, 1500))
+        applyUpdateAndRestart(installer, info.version)
+        flushLog()
+        app.exit(0)
+        return
+      }
+
       const failure = await shell.openPath(installer)
       if (failure) throw new Error(failure)
-      lastNotifiedVersion = info.version
       log('success', 'updates', `Instalador da versão ${info.version} aberto automaticamente.`)
       await notifyUpdate(
         `Nexus Optimizer ${info.version} pronto para instalar`,
@@ -830,6 +844,10 @@ app.on('before-quit', () => {
 
 app.on('window-all-closed', () => {
   if (process.platform === 'darwin') return
+  if (quitting) {
+    void stopWatcher().finally(() => app.exit(0))
+    return
+  }
   if (persistentWatchdogEnabled()) {
     log('info', 'game', 'Watchdog persistente ativo: aplicativo permanece na bandeja.')
     return

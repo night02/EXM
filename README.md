@@ -6,7 +6,7 @@ Funciona **localmente**: sem login, sem analytics, sem telemetria e sem hardware
 
 ## Status
 
-`v0.5.5` — **105 tweaks**, presets e histórico com undo, rollback automático, verificação de backup, monitoramento SMART/bateria, watchdog persistente opt-in, overlay de jogo, debloat para todos os usuários, modo portátil, **atualização automática visível e com repetição em falhas de rede**, interface reformulada e **inicialização/CPU/RAM otimizados** (checks em lote, caches de hardware/SMART/bateria, watchdog filtrado e overlay inativo quando invisível).
+`v0.5.6` — **105 tweaks**, presets e histórico com undo, rollback automático, verificação de backup, monitoramento SMART/bateria, watchdog persistente opt-in, overlay de jogo, debloat para todos os usuários, modo portátil, **atualização automática que instala em silêncio e reinicia o app sozinha**, interface reformulada e **inicialização/CPU/RAM otimizados** (checks em lote, caches de hardware/SMART/bateria, watchdog filtrado e overlay inativo quando invisível).
 
 | Módulo | O que faz |
 | --- | --- |
@@ -41,8 +41,8 @@ npm run dist
 ```
 
 Saídas em `dist\`:
-- `Nexus Optimizer 0.5.5.exe` — portátil, sem instalação.
-- `Nexus Optimizer Setup 0.5.5.exe` — instalador NSIS com atalhos e escolha de diretório.
+- `Nexus Optimizer 0.5.6.exe` — portátil, sem instalação.
+- `Nexus Optimizer Setup 0.5.6.exe` — instalador NSIS com atalhos e escolha de diretório.
 
 **Modo portátil real:** crie um arquivo vazio `portable-mode.json` na mesma pasta do executável. Configurações, backups e logs passam a ficar em `Nexus Optimizer Data\` ao lado do `.exe`, sem tocar em `%APPDATA%`.
 
@@ -56,8 +56,8 @@ Saídas em `dist\`:
 4. Crie e envie a tag correspondente:
 
 ```powershell
-git tag v0.5.5
-git push origin v0.5.5
+git tag v0.5.6
+git push origin v0.5.6
 ```
 
 O workflow `.github\workflows\release.yml` cria automaticamente a Release no GitHub e anexa `dist\Nexus Optimizer Setup <versão>.exe`. É essa Release que o app consulta primeiro para avisar/atualizar; o `version.json` continua como fallback.
@@ -66,7 +66,7 @@ O workflow `.github\workflows\release.yml` cria automaticamente a Release no Git
 
 Ao iniciar e a cada 10 minutos, o app consulta `https://api.github.com/repos/night02/EXM/releases/latest`. Se não houver Release publicada, ele usa o `version.json` versionado no repositório, que aponta para o instalador em `dist\`.
 
-Se a versão remota for maior que a instalada, o app **baixa o instalador para `%TEMP%` e o abre automaticamente**, sem pedir confirmação. Um balão aparece na bandeja, uma janela informa que o instalador foi aberto e tudo é registrado em `nexus.log`. A checagem periódica permite detectar uma versão nova mesmo com o app já aberto; cada versão só é anunciada uma vez por sessão. Também há o atalho **Atualizar agora** no menu da bandeja para repetir manualmente. Se o download falhar, uma janela de erro é exibida e a página de releases é aberta como fallback.
+Se a versão remota for maior que a instalada, o app **baixa o instalador para `%TEMP%`, avisa na bandeja, fecha o app, instala em silêncio no mesmo diretório e relança automaticamente**, sem pedir confirmação. Tudo é registrado em `nexus.log` pelo processo `updater`. No modo portátil ou em desenvolvimento, o comportamento anterior é mantido: o instalador é apenas aberto. A checagem periódica permite detectar uma versão nova mesmo com o app já aberto; cada versão só é anunciada uma vez por sessão. Também há o atalho **Atualizar agora** no menu da bandeja para repetir manualmente. Se o download falhar, uma janela de erro é exibida e a página de releases é aberta como fallback.
 
 Durante o desenvolvimento, `npm run dev` abre a janela com hot reload. `npm run preview` abre a versão compilada em `out\`.
 
@@ -127,5 +127,5 @@ version.json         Manifest usado pelo aviso de atualização quando não há 
 - SMART depende dos cmdlets `Storage` e de o disco exponha contadores de confiabilidade; em alguns sistemas o painel fica vazio.
 - A bateria usa `powercfg /batteryreport /xml`; em desktops ou sem permissão o relatório pode não ser gerado.
 - O FPS do overlay é estimado por `requestAnimationFrame` no processo do overlay, não por contador de GPU.
-- A atualização automática abre o instalador, mas o Windows ainda pode exibir **UAC** ou o instalador pode pedir o fechamento do app antes de substituir arquivos em uso.
+- A atualização automática instala por usuário, sem UAC, e fecha o app antes de substituir arquivos; o Windows ainda pode exibir **SmartScreen** se o arquivo vier de um download com marcação de internet. O app baixa o instalador diretamente do GitHub, sem essa marcação.
 - O app foi escrito para Windows 10/11 x64.

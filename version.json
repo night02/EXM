@@ -1,5 +1,5 @@
 {
-  "version": "0.5.5",
-  "setup": "dist/Nexus Optimizer Setup 0.5.5.exe",
-  "notes": "Versão 0.5.5: atualização com novas tentativas em caso de falha de rede, além das otimizações de inicialização e CPU/RAM da 0.5.4."
+  "version": "0.5.6",
+  "setup": "dist/Nexus Optimizer Setup 0.5.6.exe",
+  "notes": "Versão 0.5.6: atualização automática instala em silêncio e reinicia o app sozinha, além das otimizações de inicialização e CPU/RAM e das novas tentativas em falhas de rede."
 }
