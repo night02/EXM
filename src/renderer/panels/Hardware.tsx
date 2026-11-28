@@ -44,36 +44,55 @@ export default function Hardware({ notify }: Props) {
   const [samples, setSamples] = useState<Sample[]>([])
   const [loading, setLoading] = useState(false)
 
-  const load = useCallback(async () => {
-    setLoading(true)
+  const loadStatic = useCallback(async () => {
+    try { setInfo(await window.api.system.info()) } catch (error) {
+      notify(`Falha ao consultar hardware: ${String(error)}`, 'error')
+    }
+  }, [notify])
+
+  const loadSensors = useCallback(async () => {
     try {
-      const [hardware, live, health, power] = await Promise.all([
-        window.api.system.info(),
-        window.api.system.sensors(),
-        window.api.system.diskHealth(),
-        window.api.system.batteryHealth()
-      ])
-      setInfo(hardware)
+      const live = await window.api.system.sensors()
       setSensors(live)
-      setDisks(health)
-      setBattery(power)
       setSamples((prev) => [...prev.slice(-39), {
         cpu: live.cpuLoad ?? 0,
         gpu: live.gpuLoad ?? 0,
         temp: Math.max(live.cpuTemp ?? 0, live.gpuTemp ?? 0)
       }])
     } catch (error) {
-      notify(`Falha ao consultar hardware: ${String(error)}`, 'error')
-    } finally {
-      setLoading(false)
+      notify(`Falha ao consultar sensores: ${String(error)}`, 'error')
     }
   }, [notify])
 
+  const loadHealth = useCallback(async () => {
+    try {
+      const [health, power] = await Promise.all([
+        window.api.system.diskHealth(),
+        window.api.system.batteryHealth()
+      ])
+      setDisks(health)
+      setBattery(power)
+    } catch (error) {
+      notify(`Falha ao consultar saúde do sistema: ${String(error)}`, 'error')
+    }
+  }, [notify])
+
+  const refresh = useCallback(async () => {
+    setLoading(true)
+    await Promise.all([loadStatic(), loadSensors(), loadHealth()])
+    setLoading(false)
+  }, [loadStatic, loadSensors, loadHealth])
+
   useEffect(() => {
-    void load()
-    const timer = window.setInterval(() => { void load() }, 5000)
-    return () => window.clearInterval(timer)
-  }, [load])
+    void refresh()
+    // Dados estaticos e SMART nao mudam a cada 5s; apenas sensores precisam de alta frequencia.
+    const sensorTimer = window.setInterval(() => { void loadSensors() }, 5000)
+    const healthTimer = window.setInterval(() => { void loadHealth() }, 60000)
+    return () => {
+      window.clearInterval(sensorTimer)
+      window.clearInterval(healthTimer)
+    }
+  }, [refresh, loadSensors, loadHealth])
 
   const rows = [
     { icon: Cpu, label: 'Processador', value: `${info.cpu} (${info.cpuCores} núcleos)` },
@@ -91,7 +110,7 @@ export default function Hardware({ notify }: Props) {
           <strong>Diagnóstico de hardware</strong>
           <span>Dados lidos via WMI/CIM e, quando disponível, Libre/OpenHardwareMonitor — nada é enviado para fora.</span>
         </div>
-        <button className="btn ghost" onClick={() => void load()} disabled={loading}>
+        <button className="btn ghost" onClick={() => void refresh()} disabled={loading}>
           <RefreshCw size={15} className={loading ? 'spin' : ''} /> Atualizar
         </button>
       </section>
@@ -124,7 +143,7 @@ export default function Hardware({ notify }: Props) {
           <Sparkline values={samples.map((s) => s.gpu)} color="#60a5fa" label="GPU %" />
           <Sparkline values={samples.map((s) => s.temp)} color="#f87171" label="Temperatura" />
         </div>
-        <p className="hint">Amostragem a cada 5 segundos; o histórico do gráfico fica apenas em memória.</p>
+        <p className="hint">Sensores a cada 5 segundos; discos e bateria a cada 60 segundos. O histórico do gráfico fica apenas em memória.</p>
       </section>
 
       <section className="panel">

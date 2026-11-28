@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   LayoutDashboard, SlidersHorizontal, Trash2, Gamepad2, Cpu,
   Archive, Settings as SettingsIcon, ShieldCheck, ShieldAlert,
@@ -56,10 +56,14 @@ export default function App() {
   const [isAdmin, setIsAdmin] = useState(false)
   const [logs, setLogs] = useState<LogEntry[]>([])
   const [toast, setToast] = useState<{ message: string; kind: string } | null>(null)
+  const toastTimer = useRef<number | null>(null)
+  const logBuffer = useRef<LogEntry[]>([])
+  const logFlushTimer = useRef<number | null>(null)
 
   const notify = useCallback<Notify>((message, kind = 'info') => {
     setToast({ message, kind })
-    window.setTimeout(() => setToast(null), 4200)
+    if (toastTimer.current !== null) window.clearTimeout(toastTimer.current)
+    toastTimer.current = window.setTimeout(() => setToast(null), 4200)
   }, [])
 
   const updateSettings = useCallback(async (patch: Partial<AppSettings>) => {
@@ -74,9 +78,22 @@ export default function App() {
     void window.api.settings.get().then(setSettings)
     void window.api.system.isAdmin().then(setIsAdmin)
     void window.api.system.readLog().then(setLogs)
-    const offLog = window.api.onLog((entry) => setLogs((prev) => [...prev.slice(-299), entry]))
+    const offLog = window.api.onLog((entry) => {
+      logBuffer.current.push(entry)
+      if (logFlushTimer.current !== null) return
+      logFlushTimer.current = window.setTimeout(() => {
+        const batch = logBuffer.current.splice(0)
+        setLogs((prev) => [...prev, ...batch].slice(-200))
+        logFlushTimer.current = null
+      }, 250)
+    })
     const offSettings = window.api.onSettings((next) => setSettings(next))
-    return () => { offLog(); offSettings() }
+    return () => {
+      offLog()
+      offSettings()
+      if (toastTimer.current !== null) window.clearTimeout(toastTimer.current)
+      if (logFlushTimer.current !== null) window.clearTimeout(logFlushTimer.current)
+    }
   }, [])
 
   useEffect(() => {
@@ -100,7 +117,7 @@ export default function App() {
         <div className="brand">
           <span className="brand-mark"><Cpu size={18} strokeWidth={2.4} /></span>
           <span className="brand-name">NEXUS <b>OPTIMIZER</b></span>
-          <span className="brand-version">v0.5.3</span>
+          <span className="brand-version">v0.5.4</span>
         </div>
         <div className="titlebar-drag" />
         <div className="window-controls">

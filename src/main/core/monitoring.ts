@@ -1,5 +1,5 @@
 import { app } from 'electron'
-import { existsSync, statSync } from 'node:fs'
+import { existsSync, readFileSync, statSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import type {
   AppSettings,
@@ -11,7 +11,7 @@ import type {
   TweakHistoryEntry,
   TweakState
 } from '../../../shared/types'
-import { isAdmin, runElevated, runPowerShell, runPowerShellSync } from './executor'
+import { isAdmin, runElevated, runPowerShell } from './executor'
 import { isPortable, userDataDir } from './paths'
 import { getHardwareInfo, getSensors } from './hardware'
 import { log, readLog } from './logger'
@@ -102,35 +102,46 @@ function asNumber(value: unknown): number | null {
   return null
 }
 
-/** Saude dos discos fisicos via Storage Reliability Counters. */
-export async function getDiskHealth(): Promise<DiskHealth[]> {
-  try {
-    const result = await runPowerShell(diskScript, 30000)
-    const parsed = extractJson(result.stdout)
-    const rows = isUnknownArray(parsed)
-      ? parsed
-      : isRecord(parsed) ? [parsed] : []
+/** Saude dos discos fisicos via Storage Reliability Counters (cache de 60s). */
+const DISK_CACHE_MS = 60 * 1000
+let cachedDisks: DiskHealth[] | null = null
+let disksAt = 0
+let pendingDisks: Promise<DiskHealth[]> | null = null
 
-    const disks: DiskHealth[] = []
-    for (const row of rows) {
-      if (!isRecord(row)) continue
-      const name = asText(row.name)
-      if (!name) continue
-      disks.push({
-        name,
-        mediaType: asText(row.mediaType),
-        health: asText(row.health),
-        wear: asNumber(row.wear),
-        powerOnHours: asNumber(row.powerOnHours),
-        temperature: asNumber(row.temperature),
-        totalWrittenGb: asNumber(row.totalWrittenGb)
-      })
+export function getDiskHealth(): Promise<DiskHealth[]> {
+  if (cachedDisks && Date.now() - disksAt < DISK_CACHE_MS) return Promise.resolve(cachedDisks)
+  if (pendingDisks) return pendingDisks
+  pendingDisks = (async () => {
+    let disks: DiskHealth[] = []
+    try {
+      const result = await runPowerShell(diskScript, 30000)
+      const parsed = extractJson(result.stdout)
+      const rows = isUnknownArray(parsed)
+        ? parsed
+        : isRecord(parsed) ? [parsed] : []
+
+      for (const row of rows) {
+        if (!isRecord(row)) continue
+        const name = asText(row.name)
+        if (!name) continue
+        disks.push({
+          name,
+          mediaType: asText(row.mediaType),
+          health: asText(row.health),
+          wear: asNumber(row.wear),
+          powerOnHours: asNumber(row.powerOnHours),
+          temperature: asNumber(row.temperature),
+          totalWrittenGb: asNumber(row.totalWrittenGb)
+        })
+      }
+    } catch (error) {
+      log('warn', 'monitoring', 'Falha ao consultar saude dos discos: ' + String(error))
     }
+    cachedDisks = disks
+    disksAt = Date.now()
     return disks
-  } catch (error) {
-    log('warn', 'monitoring', 'Falha ao consultar saude dos discos: ' + String(error))
-    return []
-  }
+  })().finally(() => { pendingDisks = null })
+  return pendingDisks
 }
 
 function batteryPath(): string {
@@ -150,6 +161,8 @@ function emptyBattery(reportPath: string): BatteryHealth {
 
 let batteryElevationTried = false
 const BATTERY_CACHE_MS = 10 * 60 * 1000
+let cachedBattery: { path: string; mtimeMs: number; value: BatteryHealth } | null = null
+let pendingBattery: Promise<BatteryHealth> | null = null
 
 function batteryReportFresh(path: string): boolean {
   try {
@@ -160,11 +173,23 @@ function batteryReportFresh(path: string): boolean {
 }
 
 /** Gera e interpreta o XML do powercfg totalmente na maquina local. */
-export async function getBatteryHealth(): Promise<BatteryHealth> {
+export function getBatteryHealth(): Promise<BatteryHealth> {
   const reportPath = batteryPath()
   const absent = emptyBattery(reportPath)
+  if (pendingBattery) return pendingBattery
 
   try {
+    const mtimeMs = statSync(reportPath).mtimeMs
+    if (cachedBattery && cachedBattery.path === reportPath &&
+        cachedBattery.mtimeMs === mtimeMs && batteryReportFresh(reportPath)) {
+      return Promise.resolve(cachedBattery.value)
+    }
+  } catch {
+    /* relatorio ainda nao existe */
+  }
+
+  pendingBattery = (async () => {
+    try {
     // Aspas simples no caminho precisam ser duplicadas para o literal do PowerShell.
     const safePath = reportPath.replace(/'/g, "''")
     const generateScript =
@@ -189,62 +214,39 @@ export async function getBatteryHealth(): Promise<BatteryHealth> {
       }
     }
 
-    const parseScript =
-      `$ErrorActionPreference = 'SilentlyContinue'\n` +
-      `$path = '` + safePath + `'\n` +
-      `if (-not (Test-Path -LiteralPath $path)) {\n` +
-      `  '{"present":false}'\n` +
-      `  return\n` +
-      `}\n` +
-      `try {\n` +
-      `  [xml]$doc = Get-Content -LiteralPath $path -Raw\n` +
-      `  $health = $doc.SelectSingleNode("//*[local-name()='Health']")\n` +
-      `  function Find-Number([string]$name) {\n` +
-      `    $node = $null\n` +
-      `    if ($null -ne $health) { $node = $health.SelectSingleNode(".//*[local-name()='$name']") }\n` +
-      `    if ($null -eq $node) { $node = $doc.SelectSingleNode("//*[local-name()='$name']") }\n` +
-      `    if ($null -eq $node) { return $null }\n` +
-      `    $text = ([string]$node.InnerText).Trim()\n` +
-      `    $parsed = 0.0\n` +
-      `    if ([double]::TryParse($text, [ref]$parsed)) { return [double]$parsed }\n` +
-      `    return $null\n` +
-      `  }\n` +
-      `  $design = Find-Number 'DesignCapacity'\n` +
-      `  $full = Find-Number 'FullChargeCapacity'\n` +
-      `  $cycles = Find-Number 'CycleCount'\n` +
-      `  [pscustomobject]@{\n` +
-      `    present = ($null -ne $design -and $null -ne $full -and $full -gt 0)\n` +
-      `    designCapacityMwh = $design\n` +
-      `    fullChargeCapacityMwh = $full\n` +
-      `    cycleCount = $cycles\n` +
-      `    reportPath = $path\n` +
-      `  } | ConvertTo-Json -Compress -Depth 3\n` +
-      `} catch {\n` +
-      `  '{"present":false}'\n` +
-      `}\n`
-
-    const parsed = extractJson(runPowerShellSync(parseScript))
-    if (!isRecord(parsed)) return absent
-
-    const design = asNumber(parsed.designCapacityMwh)
-    const full = asNumber(parsed.fullChargeCapacityMwh)
-    const present = parsed.present === true && design !== null && full !== null && full > 0
+    // O XML ja foi gerado localmente; interpretar em JS evita outro processo PowerShell.
+    const xml = readFileSync(reportPath, 'utf8')
+    const field = (name: string): number | null => {
+      const match = new RegExp(`<${name}\\s*>([^<]*)<\\/${name}\\s*>`, 'i').exec(xml)
+      return match ? asNumber(match[1]) : null
+    }
+    const design = field('DesignCapacity')
+    const full = field('FullChargeCapacity')
+    const present = design !== null && full !== null && full > 0
     const healthPercent = present && design !== null && design > 0 && full !== null
       ? Math.round((full / design) * 100)
       : null
 
-    return {
+    const value: BatteryHealth = {
       present,
       designCapacityMwh: design,
       fullChargeCapacityMwh: full,
       healthPercent,
-      cycleCount: asNumber(parsed.cycleCount),
+      cycleCount: field('CycleCount'),
       reportPath
     }
-  } catch (error) {
-    log('warn', 'monitoring', 'Falha ao interpretar relatorio de bateria: ' + String(error))
-    return absent
-  }
+    try {
+      cachedBattery = { path: reportPath, mtimeMs: statSync(reportPath).mtimeMs, value }
+    } catch {
+      /* relatorio pode ter sido removido */
+    }
+    return value
+    } catch (error) {
+      log('warn', 'monitoring', 'Falha ao interpretar relatorio de bateria: ' + String(error))
+      return absent
+    }
+  })().finally(() => { pendingBattery = null })
+  return pendingBattery
 }
 
 const defaultSettings: AppSettings = {
@@ -279,7 +281,7 @@ function isHistoryEntry(value: unknown): value is TweakHistoryEntry {
 }
 
 /** Snapshot sincrono usado pelo relatorio e pela exportacao. */
-export function buildDiagnostics(): DiagnosticsReport {
+export async function buildDiagnostics(): Promise<DiagnosticsReport> {
   const rawSettings = readJson<unknown>('settings', {})
   const stored = isRecord(rawSettings) ? rawSettings : {}
   const settings: AppSettings = { ...defaultSettings, ...(stored as Partial<AppSettings>) }
@@ -309,8 +311,8 @@ export function buildDiagnostics(): DiagnosticsReport {
     admin: isAdmin(),
     portable,
     settings,
-    hardware: getHardwareInfo(),
-    sensors: getSensors(),
+    hardware: await getHardwareInfo(),
+    sensors: await getSensors(),
     tweaks,
     profiles,
     backups,

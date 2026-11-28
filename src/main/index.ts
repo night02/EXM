@@ -23,7 +23,7 @@ import type {
   TweakChange,
   TweakConflict
 } from '../../shared/types'
-import { initLogger, log, logPath, bindLoggerWindow, readLog } from './core/logger'
+import { initLogger, log, logPath, bindLoggerWindow, readLog, flushLog } from './core/logger'
 import { readJson, writeJson } from './core/store'
 import { isAdmin, runPowerShell, runElevated } from './core/executor'
 import { TWEAKS } from './core/tweaks'
@@ -70,6 +70,11 @@ let alertTimer: NodeJS.Timeout | null = null
 let lastAlertAt = 0
 let updateBusy = false
 let lastNotifiedVersion = ''
+let cachedSettings: AppSettings | null = null
+let watcherStartTimer: NodeJS.Timeout | null = null
+let updateInitTimer: NodeJS.Timeout | null = null
+let updateTimer: NodeJS.Timeout | null = null
+let alertBusy = false
 const UPDATE_CHECK_INTERVAL_MS = 10 * 60 * 1000
 
 function appIcon(): string {
@@ -77,19 +82,51 @@ function appIcon(): string {
 }
 
 function getSettings(): AppSettings {
-  return { ...DEFAULT_SETTINGS, ...readJson<Partial<AppSettings>>(SETTINGS_KEY, {}) }
+  if (!cachedSettings) {
+    cachedSettings = { ...DEFAULT_SETTINGS, ...readJson<Partial<AppSettings>>(SETTINGS_KEY, {}) }
+  }
+  return cachedSettings
+}
+
+/** Persiste e mantem o cache em sincronia com o disco. */
+function saveSettings(next: AppSettings): AppSettings {
+  writeJson(SETTINGS_KEY, next)
+  cachedSettings = next
+  return next
 }
 
 function getStates(): TweakState {
   return readJson<TweakState>(STATES_KEY, {})
 }
 
-async function refreshStates(): Promise<TweakState> {
-  const result: TweakState = {}
-  for (const tweak of TWEAKS) {
-    const exec = await runPowerShell(tweak.check, 20000)
-    result[tweak.id] = exec.success && exec.stdout.trim().startsWith('1')
+/** Executa os checks em lotes paralelos: antes eram 105 processos PowerShell por atualização. */
+async function runChecks(ids: string[]): Promise<Map<string, boolean>> {
+  const values = new Map<string, boolean>()
+  const unique = [...new Set(ids.filter((id) => TWEAKS.some((t) => t.id === id)))]
+  const chunkSize = 25
+  const chunks: string[][] = []
+  for (let i = 0; i < unique.length; i += chunkSize) {
+    chunks.push(unique.slice(i, i + chunkSize))
   }
+  await Promise.all(chunks.map(async (chunk) => {
+    const script = chunk.map((id) => {
+      const check = TWEAKS.find((t) => t.id === id)!.check
+      return `try { $__nx = $(${check}) | Select-Object -Last 1; if ("$__nx" -eq '1') { Write-Output '__NX__${id}=1' } else { Write-Output '__NX__${id}=0' } } catch { Write-Output '__NX__${id}=0' }`
+    }).join('\n')
+    const exec = await runPowerShell(script, 120000)
+    if (!exec.success) return
+    for (const line of exec.stdout.split(/\r?\n/)) {
+      const match = /^__NX__(.+)=([01])\s*$/.exec(line.trim())
+      if (match) values.set(match[1], match[2] === '1')
+    }
+  }))
+  return values
+}
+
+async function refreshStates(): Promise<TweakState> {
+  const checks = await runChecks(TWEAKS.map((t) => t.id))
+  const result: TweakState = {}
+  for (const tweak of TWEAKS) result[tweak.id] = checks.get(tweak.id) ?? false
   writeJson(STATES_KEY, result)
   return result
 }
@@ -158,12 +195,31 @@ function regTargets(previews: TweakPreview[]): RegTarget[] {
 
 async function readRegValues(targets: RegTarget[]): Promise<Map<string, string | null>> {
   const values = new Map<string, string | null>()
-  for (const target of targets) {
-    const result = await runPowerShell(`reg query "${target.path}" /v "${target.name}" 2>$null`, 15000)
-    const line = result.stdout.split(/\r?\n/).find((row) => row.trim().startsWith(target.name))
-    const match = line?.match(/^\s*(.+?)\s{2,}(REG_\w+)\s{2,}(.*)$/)
-    values.set(target.key, match ? match[3].trim() : null)
+  if (!targets.length) return values
+  const chunkSize = 20
+  const chunks: RegTarget[][] = []
+  for (let i = 0; i < targets.length; i += chunkSize) {
+    chunks.push(targets.slice(i, i + chunkSize))
   }
+  await Promise.all(chunks.map(async (chunk) => {
+    const script = chunk.map((target, i) => {
+      const name = target.name.replace(/'/g, "''")
+      return `try {\n` +
+        `  $o = (reg query "${target.path}" /v "${target.name}" 2>$null | Out-String)\n` +
+        `  $line = @($o -split '\\r?\\n' | Where-Object { $_.Trim().StartsWith('${name}') })[0]\n` +
+        `  if ($line -match '^\\s*(.+?)\\s{2,}(REG_\\w+)\\s{2,}(.*)$') { Write-Output ('__NXREG__${i}=' + $Matches[3].Trim()) }\n` +
+        `  else { Write-Output '__NXREG__${i}=' }\n` +
+        `} catch { Write-Output '__NXREG__${i}=' }`
+    }).join('\n')
+    const result = await runPowerShell(script, 60000)
+    if (!result.success) return
+    for (const line of result.stdout.split(/\r?\n/)) {
+      const match = /^__NXREG__(\d+)=(.*)$/.exec(line.trim())
+      if (!match) continue
+      const target = chunk[Number(match[1])]
+      if (target) values.set(target.key, match[2] || null)
+    }
+  }))
   return values
 }
 
@@ -288,11 +344,11 @@ async function applyTweaksAsync(ids: string[], revert = false, options: TweakRun
   }
 
   if (options.verify && changedIds.length) {
+    const checks = await runChecks(changedIds)
     for (const id of changedIds) {
       const tweak = TWEAKS.find((t) => t.id === id)
       if (!tweak) continue
-      const exec = await runPowerShell(tweak.check, 20000)
-      const actual = exec.success && exec.stdout.trim().startsWith('1')
+      const actual = checks.get(id) ?? false
       const expected = !revert
       const item: TweakVerification = { id, name: tweak.name, expected, actual, ok: actual === expected }
       verifications.push(item)
@@ -356,14 +412,14 @@ function registerIpc(): void {
   })
   handle('presets:clearHistory', () => clearHistory())
 
-  handle('system:info', (): HardwareInfo => getHardwareInfo())
-  handle('system:sensors', (): SensorInfo => getSensors())
+  handle('system:info', (): Promise<HardwareInfo> => getHardwareInfo())
+  handle('system:sensors', (): Promise<SensorInfo> => getSensors())
   handle('system:diskHealth', () => getDiskHealth())
   handle('system:batteryHealth', () => getBatteryHealth())
   handle('system:isAdmin', () => isAdmin())
   handle('system:isPortable', () => isPortable())
   handle('system:exportDiagnostics', async () => {
-    const report = buildDiagnostics()
+    const report = await buildDiagnostics()
     const save = await dialog.showSaveDialog({
       title: 'Exportar diagnóstico',
       defaultPath: join(app.getPath('documents'), `nexus-diagnostico-${Date.now()}.txt`),
@@ -446,11 +502,13 @@ function registerIpc(): void {
   handle('settings:get', () => getSettings())
   handle('settings:set', async (patch: Partial<AppSettings>) => {
     const previous = getSettings()
-    const next = { ...previous, ...patch }
-    writeJson(SETTINGS_KEY, next)
-    app.setLoginItemSettings({ openAtLogin: next.runAtStartup })
+    const next = saveSettings({ ...previous, ...patch })
+    if (patch.runAtStartup !== undefined && patch.runAtStartup !== previous.runAtStartup) {
+      app.setLoginItemSettings({ openAtLogin: next.runAtStartup })
+    }
     mainWindow?.webContents.send('settings:changed', next)
-    buildTrayMenu()
+    if (patch.gameAutoDetect !== undefined || patch.persistentWatchdog !== undefined ||
+        patch.minimizeToTray !== undefined) buildTrayMenu()
     if (patch.gameAutoDetect !== undefined && patch.gameAutoDetect !== previous.gameAutoDetect) {
       if (next.gameAutoDetect) startWatcher()
       else await stopWatcher()
@@ -476,8 +534,7 @@ function registerIpc(): void {
 
 function updateWatcherSetting(enabled: boolean): void {
   const settings = getSettings()
-  const next = { ...settings, gameAutoDetect: enabled }
-  writeJson(SETTINGS_KEY, next)
+  const next = saveSettings({ ...settings, gameAutoDetect: enabled })
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.webContents.send('settings:changed', next)
   }
@@ -513,8 +570,7 @@ function buildTrayMenu(): void {
     {
       label: `Watchdog persistente: ${settings.persistentWatchdog ? 'sim' : 'não'}`,
       click: () => {
-        const next = { ...settings, persistentWatchdog: !settings.persistentWatchdog }
-        writeJson(SETTINGS_KEY, next)
+        const next = saveSettings({ ...settings, persistentWatchdog: !settings.persistentWatchdog })
         mainWindow?.webContents.send('settings:changed', next)
         buildTrayMenu()
       }
@@ -522,8 +578,7 @@ function buildTrayMenu(): void {
     {
       label: `Minimizar ao fechar: ${settings.minimizeToTray ? 'sim' : 'não'}`,
       click: () => {
-        const next = { ...settings, minimizeToTray: !settings.minimizeToTray }
-        writeJson(SETTINGS_KEY, next)
+        const next = saveSettings({ ...settings, minimizeToTray: !settings.minimizeToTray })
         if (mainWindow && !mainWindow.isDestroyed()) {
           mainWindow.webContents.send('settings:changed', next)
         }
@@ -653,18 +708,22 @@ function closeOverlay(): void {
 function startTemperatureAlerts(): void {
   if (alertTimer) return
   alertTimer = setInterval(() => {
-    const threshold = getSettings().tempAlertC || 85
-    const sensors = getSensors()
-    const hottest = Math.max(sensors.cpuTemp ?? 0, sensors.gpuTemp ?? 0)
-    const now = Date.now()
-    if (hottest >= threshold && now - lastAlertAt > 5 * 60 * 1000 && tray) {
-      lastAlertAt = now
-      tray.displayBalloon({
-        title: 'Nexus Optimizer — temperatura alta',
-        content: `Temperatura detectada: ${hottest.toFixed(0)}°C (limite ${threshold}°C).`
-      })
-      log('warn', 'system', `Temperatura alta: ${hottest.toFixed(0)}°C`)
-    }
+    if (alertBusy) return
+    alertBusy = true
+    void getSensors().then((sensors) => {
+      const threshold = getSettings().tempAlertC || 85
+      const hottest = Math.max(sensors.cpuTemp ?? 0, sensors.gpuTemp ?? 0)
+      const now = Date.now()
+      if (hottest >= threshold && now - lastAlertAt > 5 * 60 * 1000 && tray) {
+        lastAlertAt = now
+        tray.displayBalloon({
+          title: 'Nexus Optimizer — temperatura alta',
+          content: `Temperatura detectada: ${hottest.toFixed(0)}°C (limite ${threshold}°C).`
+        })
+        log('warn', 'system', `Temperatura alta: ${hottest.toFixed(0)}°C`)
+      }
+    }).catch((error) => log('warn', 'system', `Alerta de temperatura: ${String(error)}`))
+      .finally(() => { alertBusy = false })
   }, 30000)
   log('info', 'system', `Alerta de temperatura ativado (${getSettings().tempAlertC}°C)`)
 }
@@ -737,12 +796,15 @@ app.whenReady().then(() => {
   app.setLoginItemSettings({ openAtLogin: getSettings().runAtStartup })
   createWindow()
   createTray()
-  if (getSettings().gameAutoDetect) startWatcher()
   if (getSettings().gameOverlay) createOverlay()
   startTemperatureAlerts()
   log('info', 'app', `Nexus Optimizer iniciado (admin: ${isAdmin()}, portátil: ${isPortable()})`)
-  setTimeout(() => { void autoUpdate() }, 2500)
-  setInterval(() => { void autoUpdate() }, UPDATE_CHECK_INTERVAL_MS)
+  // Watchdog e update ficam fora do caminho critico de exibicao da janela.
+  watcherStartTimer = setTimeout(() => {
+    if (getSettings().gameAutoDetect) startWatcher()
+  }, 1500)
+  updateInitTimer = setTimeout(() => { void autoUpdate() }, 2500)
+  updateTimer = setInterval(() => { void autoUpdate() }, UPDATE_CHECK_INTERVAL_MS)
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()
@@ -752,7 +814,11 @@ app.whenReady().then(() => {
 app.on('before-quit', () => {
   quitting = true
   if (alertTimer) clearInterval(alertTimer)
+  if (watcherStartTimer) clearTimeout(watcherStartTimer)
+  if (updateInitTimer) clearTimeout(updateInitTimer)
+  if (updateTimer) clearInterval(updateTimer)
   closeOverlay()
+  flushLog()
 })
 
 app.on('window-all-closed', () => {

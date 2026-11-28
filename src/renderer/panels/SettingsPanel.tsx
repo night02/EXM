@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   Settings as SettingsIcon, Moon, Sun, LogIn,
   FolderOpen, TerminalSquare, Trash2, RefreshCw, Gamepad2,
@@ -18,8 +18,23 @@ export default function SettingsPanel({ settings, updateSettings, logs, notify }
   const [recentLogs, setRecentLogs] = useState<LogEntry[]>(logs)
   const [logQuery, setLogQuery] = useState('')
   const [logLevel, setLogLevel] = useState<'all' | LogEntry['level']>('all')
+  const [tempAlert, setTempAlert] = useState(settings.tempAlertC || 85)
+  const tempTimer = useRef<number | null>(null)
 
   useEffect(() => { setRecentLogs(logs.slice(-200).reverse()) }, [logs])
+  useEffect(() => { setTempAlert(settings.tempAlertC || 85) }, [settings.tempAlertC])
+  useEffect(() => () => {
+    if (tempTimer.current !== null) window.clearTimeout(tempTimer.current)
+  }, [])
+
+  const changeTemperature = (value: number) => {
+    setTempAlert(value)
+    if (tempTimer.current !== null) window.clearTimeout(tempTimer.current)
+    tempTimer.current = window.setTimeout(() => {
+      tempTimer.current = null
+      void updateSettings({ tempAlertC: value })
+    }, 300)
+  }
 
   const filteredLogs = recentLogs.filter((entry) => {
     const matchLevel = logLevel === 'all' || entry.level === logLevel
@@ -95,7 +110,7 @@ export default function SettingsPanel({ settings, updateSettings, logs, notify }
         <div className="setting-row">
           <div className="setting-icon"><ThermometerSun size={18} /></div>
           <div className="setting-text">
-            <strong>Alerta de temperatura: {settings.tempAlertC || 85}°C</strong>
+            <strong>Alerta de temperatura: {tempAlert}°C</strong>
             <span>Aviso na bandeja quando CPU ou GPU passar do limite (mínimo 10 segundos entre avisos).</span>
           </div>
           <input
@@ -103,8 +118,8 @@ export default function SettingsPanel({ settings, updateSettings, logs, notify }
             type="range"
             min={50}
             max={110}
-            value={settings.tempAlertC || 85}
-            onChange={(e) => void updateSettings({ tempAlertC: Number(e.target.value) })}
+            value={tempAlert}
+            onChange={(e) => changeTemperature(Number(e.target.value))}
           />
         </div>
       </section>
@@ -175,7 +190,7 @@ export default function SettingsPanel({ settings, updateSettings, logs, notify }
 
       <section className="panel about-card">
         <div>
-          <h2>Nexus Optimizer v0.5.3</h2>
+          <h2>Nexus Optimizer v0.5.4</h2>
           <p>Reimplementação local de utilitários de otimização para Windows. Sem login, sem backend, sem telemetria e sem assinatura. A única conexão é a consulta de versão no GitHub.</p>
         </div>
         <span className="badge on">Sem telemetria</span>

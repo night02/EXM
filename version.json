@@ -1,5 +1,5 @@
 {
-  "version": "0.5.3",
-  "setup": "dist/Nexus Optimizer Setup 0.5.3.exe",
-  "notes": "Versão 0.5.3: atualização agora verifica a cada 10 minutos e mostra uma janela visível quando o instalador é aberto."
+  "version": "0.5.4",
+  "setup": "dist/Nexus Optimizer Setup 0.5.4.exe",
+  "notes": "Versão 0.5.4: inicialização e consumo de CPU/RAM otimizados (checks em lote, caches de hardware/SMART/bateria e watchdog filtrado)."
 }

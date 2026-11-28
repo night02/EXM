@@ -4,14 +4,19 @@ import type { ExecResult } from '../../../shared/types'
 
 const execAsync = promisify(exec)
 
+let cachedAdmin: boolean | null = null
+
+/** Checagem unica no startup; o resultado fica em cache para nao repetir `net session`. */
 export function isAdmin(): boolean {
-  if (process.platform !== 'win32') return false
+  if (cachedAdmin !== null) return cachedAdmin
+  if (process.platform !== 'win32') return (cachedAdmin = false)
   try {
     execSync('net session', { stdio: 'ignore', windowsHide: true, timeout: 3000 })
-    return true
+    cachedAdmin = true
   } catch {
-    return false
+    cachedAdmin = false
   }
+  return cachedAdmin
 }
 
 function encodePowerShell(script: string): string {
@@ -61,13 +66,4 @@ export async function runElevated(script: string, timeout = 180000): Promise<Exe
       resolve({ success: true, stdout: stdout || '', stderr: stderr || '' })
     })
   })
-}
-
-export function runPowerShellSync(script: string): string {
-  const cmd = `powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand ${encodePowerShell(script)}`
-  try {
-    return String(execSync(cmd, { windowsHide: true, timeout: 20000, maxBuffer: 16 * 1024 * 1024 }))
-  } catch {
-    return ''
-  }
 }

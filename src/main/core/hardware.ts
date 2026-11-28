@@ -1,5 +1,5 @@
 import type { HardwareInfo, SensorInfo } from '../../../shared/types'
-import { runPowerShellSync } from './executor'
+import { runPowerShell } from './executor'
 
 const infoScript = `
 $ErrorActionPreference = 'SilentlyContinue'
@@ -127,17 +127,49 @@ function parse<T>(raw: string, fallback: T): T {
   }
 }
 
-export function getHardwareInfo(): HardwareInfo {
-  return parse<HardwareInfo>(runPowerShellSync(infoScript), {
-    cpu: 'Desconhecido', cpuCores: 0, gpu: [], ramGb: 0,
-    motherboard: 'Desconhecida', bios: 'Desconhecida', os: 'Desconhecido',
-    disks: [], network: []
-  })
+/** Dados estaticos: uma consulta por sessao, com TTL longo para consultas posteriores. */
+const HARDWARE_TTL_MS = 5 * 60 * 1000
+let cachedHardware: HardwareInfo | null = null
+let hardwareAt = 0
+let pendingHardware: Promise<HardwareInfo> | null = null
+
+export function getHardwareInfo(): Promise<HardwareInfo> {
+  if (cachedHardware && Date.now() - hardwareAt < HARDWARE_TTL_MS) {
+    return Promise.resolve(cachedHardware)
+  }
+  if (pendingHardware) return pendingHardware
+  pendingHardware = (async () => {
+    const result = await runPowerShell(infoScript, 30000)
+    cachedHardware = parse<HardwareInfo>(result.success ? result.stdout : '', {
+      cpu: 'Desconhecido', cpuCores: 0, gpu: [], ramGb: 0,
+      motherboard: 'Desconhecida', bios: 'Desconhecida', os: 'Desconhecido',
+      disks: [], network: []
+    })
+    hardwareAt = Date.now()
+    return cachedHardware
+  })().finally(() => { pendingHardware = null })
+  return pendingHardware
 }
 
-export function getSensors(): SensorInfo {
-  return parse<SensorInfo>(runPowerShellSync(sensorScript), {
-    source: 'indisponível', cpuTemp: null, gpuTemp: null, cpuLoad: null,
-    ramUsedGb: null, cpuFan: null, gpuFan: null, gpuLoad: null
-  })
+/** Sensores: TTL curto evita consultas duplicadas entre aba, overlay e alertas. */
+const SENSOR_TTL_MS = 2000
+let cachedSensors: SensorInfo | null = null
+let sensorsAt = 0
+let pendingSensors: Promise<SensorInfo> | null = null
+
+export function getSensors(): Promise<SensorInfo> {
+  if (cachedSensors && Date.now() - sensorsAt < SENSOR_TTL_MS) {
+    return Promise.resolve(cachedSensors)
+  }
+  if (pendingSensors) return pendingSensors
+  pendingSensors = (async () => {
+    const result = await runPowerShell(sensorScript, 30000)
+    cachedSensors = parse<SensorInfo>(result.success ? result.stdout : '', {
+      source: 'indisponível', cpuTemp: null, gpuTemp: null, cpuLoad: null,
+      ramUsedGb: null, cpuFan: null, gpuFan: null, gpuLoad: null
+    })
+    sensorsAt = Date.now()
+    return cachedSensors
+  })().finally(() => { pendingSensors = null })
+  return pendingSensors
 }

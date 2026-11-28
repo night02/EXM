@@ -6,8 +6,11 @@ export default function Overlay() {
   const [fps, setFps] = useState(0)
   const [sensors, setSensors] = useState<SensorInfo | null>(null)
 
+  useEffect(() => window.api.onOverlay((data) => setVisible(data.visible)), [])
+
+  // Enquanto o overlay esta invisivel nao ha RAF nem consulta de sensores.
   useEffect(() => {
-    const off = window.api.onOverlay((data) => setVisible(data.visible))
+    if (!visible) return
     let frames = 0
     let last = performance.now()
     let raf = 0
@@ -21,15 +24,14 @@ export default function Overlay() {
       raf = requestAnimationFrame(loop)
     }
     raf = requestAnimationFrame(loop)
-    const poll = () => void window.api.system.sensors().then(setSensors)
+    const poll = () => void window.api.system.sensors().then(setSensors).catch(() => {})
     poll()
     const timer = window.setInterval(poll, 2000)
     return () => {
-      off()
       cancelAnimationFrame(raf)
       window.clearInterval(timer)
     }
-  }, [])
+  }, [visible])
 
   const temp = Math.max(sensors?.cpuTemp ?? 0, sensors?.gpuTemp ?? 0)
 

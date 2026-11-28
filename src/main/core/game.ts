@@ -37,6 +37,7 @@ interface GameSession {
 
 const sessions = new Map<string, GameSession>()
 let watcherTimer: NodeJS.Timeout | null = null
+let watcherEnabled = false
 let watcherBusy = false
 let emitState: (profileId: string, active: boolean) => void = () => {}
 
@@ -118,6 +119,7 @@ export function mergeProfiles(incoming: GameProfile[]): GameProfile[] {
     else all.push(profile)
   }
   writeJson(STORE_KEY, all)
+  if (watcherEnabled && !watcherTimer) startWatcher()
   return all
 }
 
@@ -128,6 +130,7 @@ export function saveProfile(profile: GameProfile): GameProfile[] {
   else all.push(profile)
   writeJson(STORE_KEY, all)
   log('info', 'game', `Perfil salvo: ${profile.name}`)
+  if (watcherEnabled && !watcherTimer) startWatcher()
   return all
 }
 
@@ -156,12 +159,41 @@ Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.MainW
 
 interface ProcessEntry { path: string; title: string }
 
-/** Lista caminho e titulo da janela de todos os processos, sem exigir janela visivel. */
-async function listProcessEntries(): Promise<ProcessEntry[]> {
-  const result = await runPowerShell(
-    `Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path } | ForEach-Object { [pscustomobject]@{ path = $_.Path; title = [string]$_.MainWindowTitle } } | ConvertTo-Json -Compress -Depth 2`,
-    30000
-  )
+interface WatchCriteria { paths: string[]; titles: string[] }
+
+/** Somente perfis com deteccao automatica e algum criterio precisam de watchdog. */
+function watchCriteria(): WatchCriteria {
+  const paths: string[] = []
+  const titles: string[] = []
+  for (const profile of listProfiles()) {
+    if (profile.autoApply === false) continue
+    if (profile.exePath) paths.push(normalizePath(profile.exePath))
+    const title = profile.titleMatch?.trim().toLowerCase()
+    if (title) titles.push(title)
+  }
+  return { paths, titles }
+}
+
+/** Filtra no PowerShell: antes a lista inteira de processos voltava para o Electron a cada 2,5s. */
+async function listProcessEntries(criteria: WatchCriteria): Promise<ProcessEntry[]> {
+  const paths = criteria.paths.map(psQuote).join(', ')
+  const titles = criteria.titles.map(psQuote).join(', ')
+  const script = `
+$paths = @(${paths})
+$titles = @(${titles})
+Get-Process -ErrorAction SilentlyContinue | Where-Object {
+  $p = $_
+  if (-not $p.Path) { return $false }
+  $np = $p.Path.ToLower().Replace('/', '\\').Trim('"').Trim()
+  if ($paths -contains $np) { return $true }
+  if ($titles.Count -gt 0) {
+    $t = ([string]$p.MainWindowTitle).ToLower()
+    foreach ($needle in $titles) { if ($t.Contains($needle)) { return $true } }
+  }
+  $false
+} | ForEach-Object { [pscustomobject]@{ path = $_.Path; title = [string]$_.MainWindowTitle } } | ConvertTo-Json -Compress -Depth 2
+`
+  const result = await runPowerShell(script, 30000)
   if (!result.success || !result.stdout.trim()) return []
   try {
     const parsed = JSON.parse(result.stdout.trim())
@@ -283,7 +315,9 @@ async function tick(): Promise<void> {
   if (watcherBusy) return
   watcherBusy = true
   try {
-    const entries = await listProcessEntries()
+    const criteria = watchCriteria()
+    if (!criteria.paths.length && !criteria.titles.length) return
+    const entries = await listProcessEntries(criteria)
     const paths = new Set(entries.map((e) => normalizePath(e.path)))
     for (const profile of listProfiles()) {
       if (profile.autoApply === false) continue
@@ -320,13 +354,19 @@ async function tick(): Promise<void> {
 }
 
 export function startWatcher(): void {
+  watcherEnabled = true
   if (watcherTimer) return
+  const criteria = watchCriteria()
+  if (!criteria.paths.length && !criteria.titles.length) {
+    log('info', 'game', 'Monitor de jogos aguardando perfil com deteccao automatica')
+    return
+  }
   watcherTimer = setInterval(() => void tick(), WATCH_INTERVAL_MS)
   log('info', 'game', 'Monitor automatico de jogos ativado')
-  void tick()
 }
 
 export async function stopWatcher(): Promise<void> {
+  watcherEnabled = false
   if (watcherTimer) {
     clearInterval(watcherTimer)
     watcherTimer = null
