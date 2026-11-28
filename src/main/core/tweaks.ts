@@ -229,7 +229,8 @@ const BASE_TWEAKS: TweakDefinition[] = [
     category: 'network', impact: 'low', admin: true,
     apply: ["Get-NetAdapter | Disable-NetAdapterLso -IPv4 -ErrorAction SilentlyContinue; Get-NetAdapter | Disable-NetAdapterLso -IPv6 -ErrorAction SilentlyContinue"],
     revert: ["Get-NetAdapter | Enable-NetAdapterLso -IPv4 -ErrorAction SilentlyContinue; Get-NetAdapter | Enable-NetAdapterLso -IPv6 -ErrorAction SilentlyContinue"],
-    check: powershellCheck("((Get-NetAdapter | Where-Object Status -eq 'Up' | Get-NetAdapterAdvancedProperty -ErrorAction SilentlyContinue | Where-Object DisplayName -match 'Large Send Offload' | Select-Object -First 1 -ExpandProperty DisplayValue) -eq 'Disabled')")
+    // Usa o cmdlet em si, nao o texto localizado de DisplayValue, e exige todas as placas ativas.
+    check: powershellCheck("$nics=@(Get-NetAdapter -ErrorAction SilentlyContinue | Where-Object Status -eq 'Up'); $found=0; $ok=$true; foreach($nic in $nics){ $lso=Get-NetAdapterLso -Name $nic.Name -ErrorAction SilentlyContinue; if(-not $lso){continue}; $found++; if($lso.IPv4Enabled -or $lso.IPv6Enabled){$ok=$false;break} }; ($found -gt 0 -and $ok)")
   },
 
   // ---------------- Privacy ----------------

@@ -6,9 +6,9 @@ Funciona **localmente**: sem login, sem analytics, sem telemetria e sem hardware
 
 ## Status
 
-`v0.5.10` — **111 tweaks**, presets e histórico com undo, rollback automático, verificação de backup, monitoramento SMART/bateria, watchdog persistente opt-in, overlay de jogo, debloat para todos os usuários, modo portátil, **atualização automática que instala em silêncio e reinicia o app sozinha**, interface reformulada e **inicialização/CPU/RAM otimizados** (checks em lote, caches de hardware/SMART/bateria, watchdog filtrado e overlay inativo quando invisível).
+`v0.5.11` — **111 tweaks**, presets e histórico com undo, rollback automático, verificação de backup, monitoramento SMART/bateria, watchdog persistente opt-in, overlay de jogo, debloat para todos os usuários, modo portátil, **atualização automática que instala em silêncio e reinicia o app sozinha**, interface reformulada e **inicialização/CPU/RAM otimizados** (checks em lote, caches de hardware/SMART/bateria, watchdog filtrado e overlay inativo quando invisível).
 
-A 0.5.10 corrige a validação de download introduzida na 0.5.9, que rejeitava o redirect real dos assets (`release-assets.githubusercontent.com`), e faz "Atualizar agora" informar falhas em vez de sempre dizer que o instalador foi iniciado. A 0.5.9 corrigiu os tweaks `net-lso` e `visual-aero-peek`, trocou a checagem de registro por comparação exata, passou a exigir digest SHA256/cabeçalho PE, a não fechar o app se o agendador falhar e a preservar estados/valores originais em rollback. A interface ganhou confirmações para ações destrutivas, toasts acessíveis, cartão de atualização e sincronização de estados após desfazer.
+A 0.5.11 usa ETag/304 nas consultas ao GitHub (menos requisições e menos risco de rate limit), passa a verificar o LSO pelo cmdlet do Windows em todas as placas ativas — sem depender de texto localizado — e documenta a limitação do `reg import` no restore. Também adiciona 11 testes unitários e um workflow de CI que roda `typecheck` e `npm test` em cada push/PR; um desses testes reproduz o redirect real dos assets e teria pego o bug da 0.5.9. A 0.5.10 corrigiu esse redirect e o retorno de "Atualizar agora". A 0.5.9 corrigiu os tweaks `net-lso` e `visual-aero-peek`, trocou a checagem de registro por comparação exata, passou a exigir digest SHA256/cabeçalho PE, a não fechar o app se o agendador falhar e a preservar estados/valores originais em rollback. A interface ganhou confirmações para ações destrutivas, toasts acessíveis, cartão de atualização e sincronização de estados após desfazer.
 
 | Módulo | O que faz |
 | --- | --- |
@@ -33,6 +33,13 @@ npm install
 npm run dev
 ```
 
+Para validar o código antes de publicar:
+
+```powershell
+npm run typecheck
+npm test
+```
+
 O ícone é gerado localmente com `node scripts\make-icon.js` (arquivo `build\icon.ico`, sem dependências externas).
 
 Para gerar **portable + instalador NSIS**:
@@ -43,12 +50,14 @@ npm run dist
 ```
 
 Saídas em `dist\`:
-- `Nexus Optimizer 0.5.10.exe` — portátil, sem instalação.
-- `Nexus Optimizer Setup 0.5.10.exe` — instalador NSIS com atalhos e escolha de diretório.
+- `Nexus Optimizer 0.5.11.exe` — portátil, sem instalação.
+- `Nexus Optimizer Setup 0.5.11.exe` — instalador NSIS com atalhos e escolha de diretório.
 
 **Modo portátil real:** crie um arquivo vazio `portable-mode.json` na mesma pasta do executável. Configurações, backups e logs passam a ficar em `Nexus Optimizer Data\` ao lado do `.exe`, sem tocar em `%APPDATA%`.
 
 **Assinatura digital:** se você tiver um certificado, defina `CSC_LINK` e `CSC_KEY_PASSWORD` antes de `npm run dist` para assinar os executáveis; sem isso eles permanecem sem assinatura.
+
+**Limitação conhecida do restore:** o backup usa `reg import`, que restaura valores existentes mas **não apaga** chaves/valores criados depois do snapshot. Para uma reversão completa, use um ponto de restauração do Windows antes de modificar configurações sensíveis.
 
 ## Publicar uma versão
 
@@ -58,8 +67,8 @@ Saídas em `dist\`:
 4. Crie e envie a tag correspondente:
 
 ```powershell
-git tag v0.5.10
-git push origin v0.5.10
+git tag v0.5.11
+git push origin v0.5.11
 ```
 
 O workflow `.github\workflows\release.yml` cria automaticamente a Release no GitHub e anexa `dist\Nexus Optimizer Setup <versão>.exe`. É essa Release que o app consulta primeiro para avisar/atualizar; o `version.json` continua como fallback.

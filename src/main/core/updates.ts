@@ -17,6 +17,16 @@ const MANIFEST_URL = `${RAW_BASE}version.json`
 const RELEASES_URL = `https://github.com/${REPO}/releases`
 const USER_AGENT = 'Nexus Optimizer Update Checker'
 const MAX_DOWNLOAD_BYTES = 150 * 1024 * 1024
+const JSON_CACHE_TTL_MS = 30 * 60 * 1000
+
+interface CachedJson {
+  etag?: string
+  body: Record<string, unknown>
+  at: number
+}
+
+/** Cache em memoria por sessao: evita consumir o rate limit da API a cada 10 minutos. */
+const jsonCache = new Map<string, CachedJson>()
 
 /** Unicos hosts autorizados a servir o instalador (incluindo redirects). */
 const ALLOWED_HOSTS = new Set([
@@ -102,6 +112,8 @@ interface HttpOptions {
   timeoutMs?: number
   maxRedirects?: number
   maxBytes?: number
+  etag?: string
+  allowNotModified?: boolean
 }
 
 function assertAllowedUrl(raw: string): URL {
@@ -119,7 +131,7 @@ function assertAllowedUrl(raw: string): URL {
 }
 
 /** GET HTTPS com redirect validado, timeout e limite de tamanho. */
-function httpsRequest(url: string, options: HttpOptions = {}): Promise<IncomingMessage> {
+function httpsRequest(url: string, options: HttpOptions = {}): Promise<IncomingMessage | null> {
   const timeoutMs = options.timeoutMs ?? 10000
   const redirects = options.maxRedirects ?? 3
   const maxBytes = options.maxBytes ?? MAX_DOWNLOAD_BYTES
@@ -133,11 +145,19 @@ function httpsRequest(url: string, options: HttpOptions = {}): Promise<IncomingM
       return
     }
 
-    const request = httpsGet(parsed.toString(), {
-      headers: { 'User-Agent': USER_AGENT, Accept: 'application/vnd.github+json' },
-      timeout: timeoutMs
-    }, (response) => {
+    const headers: Record<string, string> = {
+      'User-Agent': USER_AGENT,
+      Accept: 'application/vnd.github+json'
+    }
+    if (options.etag) headers['If-None-Match'] = options.etag
+
+    const request = httpsGet(parsed.toString(), { headers, timeout: timeoutMs }, (response) => {
       const status = response.statusCode ?? 0
+      if (status === 304 && options.allowNotModified) {
+        response.resume()
+        resolve(null)
+        return
+      }
       if (status >= 300 && status < 400 && response.headers.location) {
         response.resume()
         if (redirects <= 0) {
@@ -173,8 +193,30 @@ function httpsRequest(url: string, options: HttpOptions = {}): Promise<IncomingM
   })
 }
 
-async function httpsJson(url: string): Promise<Record<string, unknown>> {
-  const response = await httpsRequest(url, { timeoutMs: 10000 })
+/** Usa ETag/304 quando possivel; devolve o corpo em cache quando nada mudou. */
+async function httpsJsonCached(url: string): Promise<Record<string, unknown>> {
+  const cached = jsonCache.get(url)
+  const fresh = cached && Date.now() - cached.at < JSON_CACHE_TTL_MS ? cached : undefined
+  const response = await httpsRequest(url, {
+    timeoutMs: 10000,
+    etag: fresh?.etag,
+    allowNotModified: true
+  })
+  if (!response) {
+    if (fresh) return fresh.body
+    jsonCache.delete(url)
+    throw new Error('304 sem corpo em cache.')
+  }
+  const body = await readJsonBody(response)
+  jsonCache.set(url, {
+    etag: response.headers.etag ?? fresh?.etag,
+    body,
+    at: Date.now()
+  })
+  return body
+}
+
+async function readJsonBody(response: IncomingMessage): Promise<Record<string, unknown>> {
   let raw = ''
   response.setEncoding('utf8')
   for await (const chunk of response) {
@@ -223,34 +265,47 @@ function hasVersionInName(name: string, version: string): boolean {
   return pattern.test(name)
 }
 
-/** Ultima release publica do GitHub (se houver). */
-async function readRelease(): Promise<UpdateInfo | null> {
-  const release = await httpsJson(LATEST_URL)
-  const tag = typeof release.tag_name === 'string' ? release.tag_name : ''
-  const version = tag.replace(/^v/i, '').trim()
-  if (!version || !isNewerVersion(app.getVersion(), version)) return null
-
-  const releaseUrl = typeof release.html_url === 'string' ? release.html_url : RELEASES_URL
-  const notes = typeof release.body === 'string' ? release.body.slice(0, 1200) : undefined
-  const assets = asRecordArray(release.assets)
-  const chosen = assets.find((item) => {
+/** Escolhe o instalador da versao da tag, nunca um .exe aleatorio da release. */
+function selectReleaseAsset(assets: unknown, version: string): {
+  assetName: string
+  downloadUrl: string
+  digest: string
+} | null {
+  const chosen = asRecordArray(assets).find((item) => {
     const name = typeof item.name === 'string' ? item.name : ''
     return /setup.*\.exe$/i.test(name)
       && hasVersionInName(name, version)
       && isExeUrl(item.browser_download_url)
       && !!normalizeDigest(item.digest)
   })
+  if (!chosen) return null
+  return {
+    assetName: chosen.name as string,
+    downloadUrl: chosen.browser_download_url as string,
+    digest: normalizeDigest(chosen.digest)!
+  }
+}
 
-  if (!chosen) {
+/** Ultima release publica do GitHub (se houver). */
+async function readRelease(): Promise<UpdateInfo | null> {
+  const release = await httpsJsonCached(LATEST_URL)
+  const tag = typeof release.tag_name === 'string' ? release.tag_name : ''
+  const version = tag.replace(/^v/i, '').trim()
+  if (!version || !isNewerVersion(app.getVersion(), version)) return null
+
+  const releaseUrl = typeof release.html_url === 'string' ? release.html_url : RELEASES_URL
+  const notes = typeof release.body === 'string' ? release.body.slice(0, 1200) : undefined
+  const asset = selectReleaseAsset(release.assets, version)
+  if (!asset) {
     // Sem asset com versao e digest conferidos: sem URL de download.
     return { version, assetName: '', releaseUrl, notes }
   }
 
   return {
     version,
-    assetName: chosen.name as string,
-    downloadUrl: chosen.browser_download_url as string,
-    digest: normalizeDigest(chosen.digest),
+    assetName: asset.assetName,
+    downloadUrl: asset.downloadUrl,
+    digest: asset.digest,
     releaseUrl,
     notes
   }
@@ -258,7 +313,7 @@ async function readRelease(): Promise<UpdateInfo | null> {
 
 /** Manifest versionado no repositorio, usado APENAS se a API de releases falhar. */
 async function readManifest(): Promise<UpdateInfo | null> {
-  const manifest = await httpsJson(MANIFEST_URL)
+  const manifest = await httpsJsonCached(MANIFEST_URL)
   const version = typeof manifest.version === 'string'
     ? manifest.version.replace(/^v/i, '').trim()
     : ''
@@ -326,6 +381,7 @@ async function downloadOnce(url: string, tempPath: string): Promise<string> {
       timeoutMs: 60000,
       maxBytes: MAX_DOWNLOAD_BYTES
     })
+    if (!response) throw new Error('Resposta vazia ao baixar o instalador.')
     await pipeline(response, limiter, createWriteStream(tempPath))
     return hash.digest('hex')
   } catch (error) {
@@ -393,4 +449,15 @@ export async function downloadUpdate(info: UpdateInfo): Promise<string> {
 
 export function releasesPage(): string {
   return RELEASES_URL
+}
+
+/** Superficie minima para testes unitarios; nao usar em codigo de producao. */
+export const __testing = {
+  assertAllowedUrl,
+  normalizeDigest,
+  hasVersionInName,
+  selectReleaseAsset,
+  httpsRequest,
+  httpsJsonCached,
+  clearJsonCache: () => jsonCache.clear()
 }
